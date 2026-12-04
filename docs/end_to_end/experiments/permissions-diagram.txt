@@ -1,0 +1,37 @@
+EXPERIMENTS (Vertex AI Experiments, metadata, TensorBoard): PERMISSIONS, TQA and PROD (plain text)
+--> granted     -x-> deliberately NOT granted     (!) known leak path
+
+WHAT IT IS
+  Params, metrics and run metadata written by the pipeline's SA. Artifacts in the owner's bucket.
+  Metadata is PROJECT-WIDE visible, and metric values are derived from tagged data.
+  In PROD nobody views experiments; people see an approved aggregate export only.
+
+TQA
+  GitHub Actions (WIF) --> workloadIdentityUser                   --> sa-dsN
+  sa-dsN
+      --> aiplatform.user (log params and metrics)                --> Experiment exp-dsN, TensorBoard
+      --> storage.objectAdmin                                     --> artifacts, TB logs (own bucket)
+  Real user dsN (view only)
+      --> aiplatform.viewer                                       --> own experiment
+      -x-> create / edit / delete experiments or runs
+      -x-> storage.* (no artifact or log content)
+  Another person ds2 (view only)
+      --> aiplatform.viewer                                       --> sees ds1's experiment too  (!)
+
+  THE LEAK TO TEST: ds1 logs mean(tenure_years) (client-tagged). ds2 holds no client tag but can
+  read the metric (EX5). Rule: log only non-sensitive aggregates, or one project per team.
+
+PROD
+  sa-prod-run
+      --> aiplatform.user                                         --> prod experiments (monitoring)
+      --> dataEditor                                              --> metrics_prod (approved aggregates)
+  People
+      --> dataViewer on metrics_prod only (dashboard or report)
+      -x-> any role on prod Vertex AI, no console
+
+TESTS
+  EX1 pipeline logs params and metrics: works            EX5 derived-value leak: ds2 reads ds1's metric
+  EX2 user views the experiment: allowed                 EX6 user opens artifacts / TB logs: denied
+  EX3 user create / edit / delete: denied                EX7 TensorBoard viewing: record (optional)
+  EX4 ds2 views exp-ds1: visible (record)                EX8 audit attributable to sa-dsN
+  EX-P1 person lists prod experiments: denied            EX-P2 person reads metrics_prod: allowed, aggregates

@@ -1,0 +1,45 @@
+MODEL REGISTRY: PERMISSIONS, TQA and PROD (plain text)
+--> granted     -x-> deliberately NOT granted
+
+WHAT IT IS
+  Versioned Vertex AI Model. Artifact in the owner's bucket pl-dsN.
+  Label data_tags=client,deposits = policy tags of the training data (a model is derived data).
+  Promotion TQA -> Prod is PULLED by a release job after approval. TQA never writes to Prod.
+
+TQA
+  GitHub Actions (WIF) --> workloadIdentityUser                   --> sa-dsN
+  sa-dsN
+      --> aiplatform.user (upload new versions)                   --> Model Registry
+      --> storage.objectAdmin                                     --> bucket pl-dsN (own)
+  Vertex AI service agent
+      --> storage.objectViewer (verify, per bucket)               --> artifact at deploy
+  Real user dsN (view only)
+      --> aiplatform.viewer                                       --> sees ALL models
+      -x-> upload / update / delete models, change aliases
+      -x-> any storage.*
+
+PROMOTION AND PROD (no humans)
+  [approved release manifest: data owner + model risk + change management]
+        v
+  sa-promote (release job in the CI project)
+      --> read only                                               --> TQA registry, approved version
+      --> objectViewer (condition: models/ prefix)                --> TQA artifact bucket
+      --> upload version                                          --> Prod registry
+      --> objectAdmin (write once)                                --> Prod model bucket
+  sa-prod-run
+      --> aiplatform.user (use model), objectViewer               --> Prod registry, bucket
+  TQA identities (sa-dsN, users)   -x-> any prod role
+  Any person                       -x-> any role on the prod registry or bucket
+
+KNOWN TENSION
+  aiplatform.user bundles upload AND alias update, so sa-dsN can also move aliases in TQA.
+  Test a custom role: job creation + upload, no alias update (MR4).
+
+TESTS
+  MR1 upload version with data_tags                     MR5 sa-ds2 registers ds1's artifact URI
+  MR2 user upload / update / delete: denied                 (confused deputy via service agent?)
+  MR3 ds2 lists ds1's models: visible                   MR6 user reads artifact URI: denied
+  MR4 alias move by sa-dsN / user / sa-promote          MR7 promote only if owner holds all tags
+  MR8 audit of uploads and alias moves
+  MR-P1 promote without approved manifest: fails        MR-P3 sa-promote writes TQA or reads unapproved: denied
+  MR-P2 TQA identity writes prod registry: denied       MR-P4 prod digest equals approved digest

@@ -1,0 +1,87 @@
+END TO END: DATA SCIENTIST PROCESS (plain text, top to bottom)
+[H] human   [A] automation (CI, Terraform)   [S] service account at work
+[G] approval gate   [R] resource   [P] production (no humans)
+
+ TQA: humans explore and review. PROD: fully automated.
+==============================================================================
+
+0  ONBOARDING (automated)
+   [H] data scientist files an access request (data, purpose, tags)
+        |
+        v
+   [G] data owner approves
+        |
+        v
+   [A] automation provisions from ONE mapping file:
+       runtime SA sa-dsN, bucket pl-dsN, dataset res-dsN, tag grants,
+       notebook wb-dsN, WIF actor binding
+        |
+        v
+1  EXPLORE IN TQA (notebook)                              TQA ONLY
+   [S] Workbench notebook wb-dsN runs as sa-nb-dsN
+       queries tagged BigQuery with the person's tags
+       (cannot launch, cannot read buckets, cannot mint tokens)
+        |
+        v
+   [H] code, pipeline and manifest pushed to a GitHub branch
+        |
+        v
+2  CODE REVIEW (GitHub)
+   [H] pull request
+        v
+   [A] CI checks: tag lineage of every output column,
+       no escalation, image pinned by digest
+        v
+   [G] CODEOWNERS and data owner review
+        v
+   [A] merge to main
+        |
+        v
+3  RUN IN TQA (launched by automation, never by the person)
+   [A] workflow_dispatch: GitHub actor -> sa-dsN (WIF binding)
+        v
+   [S] feature pipeline as sa-feat -> tagged feature table
+        v
+   [S] training pipeline as sa-dsN -> reads features, trains
+        |--> [R] Experiments (params, metrics)
+        '--> [R] Model Registry: new version, label data_tags
+                 '--> optional TQA test endpoint (CI deploys as sa-serve-dsN)
+        |
+        v
+4  REVIEW RESULTS (view only)
+   [H] runs, metrics, logs in the console; results dataset res-dsN;
+       analysis in the notebook
+        |-- iterate ----------------------------------> back to 1
+        |
+        v good model
+5  PROMOTION GATE
+   [H] promotion request: model version + image digest + change ticket
+        v
+   [G] approvals: data owner, model risk, change management
+        v
+   [A] CI checks: owner holds every tag in data_tags, digest signed,
+       release manifest written
+        |
+        v
+==============================================================================
+6  PRODUCTION  (fully automated, no humans, no notebooks)
+   [P] prod CI PULLS the approved release; sa-promote copies model + image by digest
+        v
+   [P] scheduled or event run by CI: feature then scoring pipelines as sa-prod-run
+        v
+   [P] batch scores or private endpoint as sa-prod-serve
+        v
+   [P] outputs to the prod results dataset and downstream systems
+        v
+   [P] monitoring, logs, audit -> alerts to platform on-call
+        '--- rollback: CI moves the model alias back
+        |
+        v
+   [H] data scientist sees approved metrics and reports ONLY
+       (no prod data, no console, no notebooks)
+
+WHY PROD DIFFERS
+  - No human holds any role on prod data, buckets, Vertex AI or BigQuery (break-glass only, logged).
+  - Workbench API not enabled in prod; notebook creation denied.
+  - Code from main only, images by digest; nothing built or edited in prod.
+  - Prod pulls approved releases. TQA never pushes. No TQA identity holds any prod role.

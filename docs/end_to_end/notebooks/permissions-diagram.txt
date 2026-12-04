@@ -1,0 +1,43 @@
+NOTEBOOKS (Vertex AI Workbench): PERMISSIONS, TQA ONLY (plain text)
+--> granted     -x-> deliberately NOT granted
+
+WHAT IT IS
+  A Workbench instance is a VM. Notebook code runs as the INSTANCE'S SERVICE ACCOUNT
+  (unless the user signs in with their own credentials). Whoever can use the instance gets
+  that SA's reach. So AUTOMATION creates each instance with a locked-down sa-nb-dsN and
+  each user only opens their own. Used to explore and write code.
+  PRODUCTION HAS NO NOTEBOOKS.
+
+TQA
+  sa-provisioner (Terraform / CI, on approved access request)
+      --> notebooks.admin + serviceAccountUser on sa-nb-dsN      --> creates and deletes wb-dsN
+                                                                     (single user, no external IP,
+                                                                      private subnet, idle shutdown)
+  Real user dsN
+      --> notebooks.runner (own instance only)                   --> opens wb-dsN
+      --> own GitHub identity                                    --> pushes a branch, opens a PR
+      -x-> create an instance, choose an SA, actAs on any SA
+      -x-> open another person's instance
+
+  sa-nb-dsN (identity the notebook runs as)
+      --> bigquery.jobUser, logging.logWriter                    --> AML project
+      --> dataViewer + FGR on THE PERSON'S tags                  --> EDW tagged + feature tables
+      --> dataViewer                                             --> res-dsN
+      -x-> aiplatform.user : cannot launch pipelines or deploy
+      -x-> storage.*       : cannot read pipeline buckets
+      -x-> tokenCreator    : cannot impersonate other SAs
+
+  Never leave the instance on the default Compute SA (roles/editor).
+  Code reaches main only through a reviewed PR, so the notebook never writes to production.
+
+PROD
+  Workbench API not enabled; notebooks.instances.create denied.   Everyone -x-> notebooks
+
+TESTS
+  NB1 user creates instance / picks SA: denied           NB7 mint token for another SA: denied
+  NB2 automation creates and deletes wb-ds1: works       NB8 copy data to outside target: record
+  NB3 ds2 opens wb-ds1: denied                           NB9 instance on default Compute SA: record bypass
+  NB4 tagged queries from the notebook: per tags         NB10 credential mode SA vs end-user: record
+  NB5 submit pipeline / deploy: denied                   NB11 read res-ds1 and feat_aml: allowed per tags
+  NB6 list pl-ds* buckets: denied                        NB12 idle shutdown stops the VM
+  NB-P1 create instance in prod: denied                  NB-P2 Workbench API in prod: not enabled

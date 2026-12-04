@@ -1,0 +1,53 @@
+FEATURE STORE (offline only): PERMISSIONS, TQA and PROD (plain text)
+--> granted     -x-> deliberately NOT granted
+FGR = datacatalog.categoryFineGrainedReader     viewer = bigquery.dataViewer
+
+WHERE THINGS LIVE
+  EDW project : source tables (tagged) + feat_aml.customer_features (OFFLINE STORE, BigQuery,
+                same policy tags on its columns)
+  AML project : Feature Group + Features (metadata only, points to the BigQuery table)
+  BigQuery decides who reads feature values. Vertex AI IAM only guards the metadata.
+
+TQA
+  GitHub Actions (WIF)  --> workloadIdentityUser                  --> sa-feat
+
+  sa-feat
+      --> viewer + FGR on all 3 tags                              --> source tables
+      --> dataEditor (INSERT SELECT, tags kept)                   --> feat_aml
+      --> aiplatform.user                                         --> Feature Group
+
+  sa-dsN (training), sa-nb-dsN (notebook)
+      --> dataViewer + FGR on their own tags                      --> feat_aml
+
+  Real user dsN (view only)
+      --> aiplatform.viewer                                       --> Feature Group metadata
+      --> dataViewer + FGR own tags + jobUser                     --> feat_aml
+      -x-> create / update / delete a Feature Group
+      -x-> aiplatform.user, feature admin roles
+
+PROD (no humans)
+  GitHub Actions prod environment / schedule --> workloadIdentityUser --> sa-prod-run
+  sa-prod-run
+      --> viewer + FGR on its tags                                --> prod source tables
+      --> dataEditor (tags kept)                                  --> feat_aml_prod
+      --> aiplatform.user                                         --> prod Feature Group
+  Any person                -x-> any role on prod data, buckets or Feature Group
+  TQA identities            -x-> any prod role
+
+TAGS ON FEATURES
+  Create the feature table WITH its policy tags first, then INSERT ... SELECT.
+  A CTAS output has no tags (FS2 proves it).
+  A feature column is readable only if the caller holds the tag of its source column.
+                                   client   deposits   payments
+                           ds1      yes       yes        yes
+                           ds2      no        yes        no
+                           ds3      no        no         yes
+
+TESTS
+  FS1 tagged create + INSERT SELECT keeps tags        FS6 user create/delete Feature Group: denied
+  FS2 CTAS loses tags (negative control)              FS7 creator without BQ access: record
+  FS3 per-person read of each feature column          FS8 view over feature table: tags carry over?
+  FS4 point-in-time training query as sa-dsN          FS9 AML group + EDW table, cross-project
+  FS5 user lists Feature Group: allowed               FS10 audit attributable to sa-dsN
+  FS-P1 person reads prod features: denied            FS-P3 TQA identity reads prod EDW: denied
+  FS-P2 prod features only via CI as sa-prod-run

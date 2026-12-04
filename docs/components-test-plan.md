@@ -1,6 +1,6 @@
 # Test plan: Feature Store, Model Registry, Model Endpoints, Workbench notebooks, Experiments
 
-Same principle as the pipelines: **identity + policy tags + no human launches or deploys**. Everything a human can do is view. Everything that changes state is done by a runtime SA launched from CI. Diagrams: `docs/<component>/permissions-diagram.{md,txt}`.
+Same principle as the pipelines: **identity + policy tags + no human launches or deploys**. Everything a human can do is view. Everything that changes state is done by a runtime SA launched from CI. Diagrams: `docs/end_to_end/<component>/permissions-diagram.{md,txt}`.
 
 ## Where does the Feature Store live?
 **Split it in two. The data stays with the EDW, the Vertex AI metadata sits in the AML project.**
