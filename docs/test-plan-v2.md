@@ -1,6 +1,6 @@
 # Test plan v2 (scope: Vertex AI pipelines, ds1 vs ds2 vs ds3)
 
-Supersedes `vertex-ai-sa-test-plan.md`: no GitHub Actions, Prod, VPC-SC, groups or Cloud Identity users.
+Revised scope: no GitHub Actions, Prod, VPC-SC, groups or Cloud Identity users.
 
 **Identities** (project `tng-aml-tqa-mlt`): people `user-alice/bob/alan` (stand-ins, driven by impersonation) and runtime SAs `sa-ds1/2/3`. Each person may `actAs` only their own SA and owns bucket `...-pl-dsN`.
 

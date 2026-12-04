@@ -10,3 +10,6 @@ users.txt
 .venv/
 tfplan
 .DS_Store
+gcp-mlops-platform-context.md
+vertex-ai-sa-test-plan.md
+tests/out/

@@ -1,6 +1,6 @@
 # Environment: what is set up
 
-Sandbox org `bankingmobile.ca` (`442717692154`) · folder `User Sandboxes/sogawa/MLOps Test` (`838575725788`) · region `us-central1` · billing `00D44D-AF83FB-64DD98` · mock data only.
+Sandbox org `example.com` (`<ORG_ID>`) · folder `<sandbox>/MLOps Test` (`<MLOPS_FOLDER_ID>`) · region `us-central1` · billing `<BILLING_ACCOUNT_ID>` · mock data only.
 Everything is Terraform in `infra/` (local state on the first tester's laptop). Evidence: `docs/policy-report.md`. Your test cases: `docs/colleague-test-plan.md`.
 
 ## Idea
@@ -26,7 +26,7 @@ Taxonomies are `FINE_GRAINED_ACCESS_CONTROL`. One taxonomy and one tag per domai
 |---|---|---|
 | `sa-ds1`, `sa-ds2`, `sa-ds3` | SA, AML project | Pipeline runtime identity per person |
 | `user-alice`, `user-bob`, `user-alan` | SA, AML project | Stand-ins for people (were used for my tests, impersonated). Real users replace them via `-var real_users=` |
-| `sogawa@bankingmobile.ca` | human | Project Owner of both projects (created them) |
+| `admin@example.com` | human | Project Owner of both projects (created them) |
 
 ## Access state (as applied today)
 **Policy tags** (`categoryFineGrainedReader`, granted directly on the tag to the person SA and runtime SA)
@@ -42,12 +42,12 @@ The admin also holds reader on all three tags (needed to `INSERT` mock rows into
 **Runtime SA `sa-dsN`:** project `aiplatform.user`, `bigquery.jobUser`; `dataViewer` on the 3 EDW datasets; its tags; `storage.objectAdmin` on **its own bucket only**; `dataEditor` on `res_dsN`.
 **Stand-in people:** `bigquery.jobUser`, `dataViewer` on the 3 datasets, their tags. **No** `aiplatform.user`, no `actAs`, no `tokenCreator`.
 **Runtime SA IAM policies are empty:** nobody holds `actAs` or `tokenCreator` on any `sa-dsN`.
-**Buckets** `tng-aml-tqa-mlt-pl-ds1/2/3`: uniform access, public access prevention, owner SA only. Pipeline root for each person.
+**Buckets** `tng-aml-tqa-mlt-pl-ds1/2/3`: uniform access, public access prevention, explicit grant only to the owner SA (`objectAdmin`). Pipeline root for each person. GCP also adds its default `projectOwner/Editor/Viewer` legacy bindings on every bucket, so anyone holding a basic Owner, Editor or Viewer role on the project can read them. No person holds one. The default Compute SA holds Editor (blocked only because nobody has `actAs` on it).
 **Results:** BigQuery `res_ds1/2/3` in the AML project (runtime SA writes). `real_users.tf` gives the mapped user `dataViewer`. Tables are created by the pipeline, so **re-apply policy tags on result columns** (a CTAS output has no tags).
 
 ## Not in place
 - No org policies, no deny policies, no VPC-SC: the first tester lacked the rights. Drafts for the folder are in `infra/folder-policies/` (unapplied, deny permission names unverified).
-- Default Compute SA (`263106501668-compute@developer…`) still holds **`roles/editor`**. Launching with it needs `actAs`, which nobody holds, but it should be stripped.
+- Default Compute SA (`<PROJECT_NUMBER>-compute@developer…`) still holds **`roles/editor`**. Launching with it needs `actAs`, which nobody holds, but it should be stripped.
 - `sa-dsN` has no `actAs` on itself. A launch with its own token may need `serviceAccountUser` on itself (untested).
 - No launcher is wired. Pipelines were started by impersonating the stand-in people.
 

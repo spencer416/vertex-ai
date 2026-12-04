@@ -10,12 +10,12 @@ provider "google" {
 }
 
 variable "region" { default = "us-central1" }
-variable "parent_folder" { default = "folders/92196398346" } # User Sandboxes / sogawa
+variable "parent_folder" {} # e.g. folders/123456789012 (a folder you may create folders/projects in)
 variable "suffix" { default = "mlt" }                         # project IDs are global; change if taken
 variable "billing_account" {
-  default = null # set to 00D44D-AF83FB-64DD98 once billing link is permitted
+  default = null # set to <BILLING_ACCOUNT_ID> once billing link is permitted
 }
-variable "admin" { default = "user:sogawa@bankingmobile.ca" }
+variable "admin" {} # e.g. user:you@example.com (Owner; used for tag-loader grant)
 
 locals {
   edw = "tng-edw-tqa-${var.suffix}"

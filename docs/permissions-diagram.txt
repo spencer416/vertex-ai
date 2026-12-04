@@ -1,0 +1,99 @@
+PERMISSIONS (plain text)            --> granted        -x-> deliberately NOT granted
+FGR = datacatalog.categoryFineGrainedReader   viewer = bigquery.dataViewer   jobUser = bigquery.jobUser
+
+1. WHO CAN DO WHAT
+==================
+
+  +--------------------------+                  +--------------------------+
+  | Launcher                 |                  | Real user (mapped to dsN)|
+  | GitHub Actions + WIF     |                  | view only                |
+  +------------+-------------+                  +------+-------+-------+---+
+               |                                       |       |       |
+               | workloadIdentityUser                  |       |       |
+               | (one GitHub actor -> one sa-dsN)      |       |       |
+               v                                       |       |       |
+  +--------------------------+  <-x- no actAs ---------+       |       |
+  | Runtime SA  sa-dsN       |  <-x- no tokenCreator           |       |
+  | the pipeline runs as it  |  <-x- no aiplatform.user        |       |
+  +--+-----+-----+-----+-----+                                 |       |
+     |     |     |     |                                       |       |
+     |     |     |     +--- viewer + jobUser + FGR (its tags) -+-------+--+
+     |     |     |                                             |       |  |
+     |     |     +--- dataEditor ---------------+              |       |  |
+     |     |                                    v              |       |  |
+     |     +--- objectAdmin (own bucket)  +-----------------+  |       |  |
+     |                |                   | res_dsN dataset |<-+ dataViewer
+     |                v                   | (results)       |          |  |
+     |        +---------------+           +-----------------+          |  |
+     |        | bucket pl-dsN |  <-x- no storage.* role ---------------+  |
+     |        | pipeline      |       (user never touches it)             |
+     |        | internals     |                                           |
+     |        +---------------+                                           |
+     |                                                                    |
+     +--- aiplatform.user (runs the job) ---+                             |
+                                            v                             |
+                          +----------------------------------+            |
+                          | Vertex AI pipeline runs          |<-----------+
+                          | status, graph, metrics, logs     | aiplatform.viewer
+                          +----------------------------------+ logging.viewer
+
+  EDW project (BigQuery mock data), tables client / deposits / payments,
+  tagged columns protected by policy tags:
+     sa-dsN       --> viewer + jobUser + FGR on its tags
+     real user    --> viewer + jobUser + FGR on its own tags
+
+
+2. COLUMN ACCESS: TAG MATRIX (FGR granted directly on each tag, no groups)
+==========================================================================
+
+  Granted to: the person AND the runtime SA of each allowed reader.
+
+                client PII           deposits PII         payments PII
+                (full_name,          (account_id,         (payer_acct,
+                 tenure_years)        cash_bal)            amount)
+   ds1             YES                  YES                  YES
+   ds2             no                   YES                  no
+   ds3             no                   no                   YES
+
+  Reading a tagged column needs ALL THREE:
+     1. bigquery.jobUser    (project)
+     2. bigquery.dataViewer (dataset)
+     3. FGR                 (the column's policy tag)
+  Untagged columns need only 1 and 2.
+
+
+3. WHY actAs AND tokenCreator ARE WITHHELD
+==========================================
+
+  Person X --x--> actAs on sa-dsN         --> launch a pipeline as sa-dsN --+
+  Person X --x--> tokenCreator on sa-dsN  --> mint a token for sa-dsN ------+
+                                                                            v
+                                          reads everything sa-dsN can read
+                                          (its tags, its bucket, its results)
+
+  Reproduced in tests/tokencreator.sh. Owner and Editor roles also contain
+  actAs, so people get no basic roles.
+  Today only the launcher can reach sa-dsN (WIF actor binding).
+
+
+4. SUMMARY
+==========
+
+  Principal           Scope                 Roles
+  ------------------  --------------------  -----------------------------------------------
+  Real user dsN       AML project           aiplatform.viewer, logging.viewer, bigquery.jobUser
+                      EDW datasets (3)      bigquery.dataViewer
+                      Own policy tags       FGR
+                      res_dsN               bigquery.dataViewer
+                      NEVER                 aiplatform.user, serviceAccountUser,
+                                            serviceAccountTokenCreator, storage.*, owner, editor
+
+  Runtime SA sa-dsN   AML project           aiplatform.user, bigquery.jobUser
+                      EDW datasets (3)      bigquery.dataViewer
+                      Own policy tags       FGR
+                      Own bucket            storage.objectAdmin
+                      res_dsN               bigquery.dataEditor
+
+  Launcher (WIF)      on sa-dsN             iam.workloadIdentityUser, per GitHub actor
+
+  Admins                                    Owner for break-glass only, no tokenCreator

@@ -1,6 +1,6 @@
 # Vertex AI pipeline isolation: setup and test report
 
-Date: 2026-12-04 · Sandbox org `bankingmobile.ca` · Region `us-central1` · Mock data only
+Date: 2026-12-04 · Sandbox org `example.com` · Region `us-central1` · Mock data only
 Code: `infra/` (Terraform) · `data/load.sh` · `tests/run_all.sh` · `tests/pipeline/probe.py`
 
 ## 1. Result
@@ -76,7 +76,7 @@ Conclusion: `tokenCreator` or `actAs` on a runtime SA equals full access to ever
 |---|---|---|---|
 | **High** | Run **metadata is visible across users.** bob (only `aiplatform.user`) listed and could open alice's and alan's runs (parameters, graph) | No data leak, but run names, parameters and logs are shared inside one project | Never put sensitive values in parameters or logs. For hard isolation use one runtime project per person or team |
 | **High** | Default Compute SA holds **`roles/editor`** on the project | Any workload that can act as it reads all buckets in the project. Blocked today only because nobody has `actAs` on it | Org policy `iam.automaticIamGrantsForDefaultServiceAccounts`, or strip Editor. **Not testable here (no org-policy rights)** |
-| **Medium** | **Project Owner bypasses all bucket isolation** (admin read `pl-ds2`) | Owners and folder admins can read every person's results. `volenin@` is folder admin on the parent folder and could grant himself access | Deny policies (not testable here), keep Owner off prod, break-glass only |
+| **Medium** | **Project Owner bypasses all bucket isolation** (admin read `pl-ds2`) | Owners and folder admins can read every person's results. `other-folder-admin@` is folder admin on the parent folder and could grant himself access | Deny policies (not testable here), keep Owner off prod, break-glass only |
 | Medium | Tag grants are direct and per-principal | Drift and audit effort grow with people and tags | Automate from the access-request system, or use a group per tag |
 | Low | SDK warns that the submitter cannot `storage.buckets.get` the pipeline root | Cosmetic, the run still works | Ignore, or add a custom role with `storage.buckets.get` |
 | **High** | Anyone holding `tokenCreator` or `actAs` on a runtime SA, or basic Owner/Editor, bypasses all separation (section 3b) | Full access to that SA | No human holds these. Deny policies as backstop |

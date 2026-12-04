@@ -1,6 +1,6 @@
 # Folder-level guardrails for the MLOps Test folder. NOT applied yet: needs
 #   roles/orgpolicy.policyAdmin and roles/iam.denyAdmin on the folder (the original tester lacks them).
-# Usage: terraform init && terraform plan -var folder_id=838575725788 -var 'humans=["principalSet://goog/group/ds-humans@bankingmobile.ca"]' -var 'break_glass=["principal://goog/subject/colleague@bankingmobile.ca"]'
+# Usage: terraform init && terraform plan -var folder_id=<MLOPS_FOLDER_ID> -var 'humans=["principalSet://goog/group/ds-humans@example.com"]' -var 'break_glass=["principal://goog/subject/colleague@example.com"]'
 # DRAFT: deny-policy permission names are written from the docs and NOT validated against the live API.
 # If the API rejects one, remove it and record it as "not deniable" in the report.
 terraform {

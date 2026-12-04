@@ -1,7 +1,7 @@
 # Vertex AI pipeline test plan (for the colleague, real users)
 
 **Goal:** show that a user mapped to `ds1`/`ds2`/`ds3` can trigger a pipeline **only from outside** (CI/portal), see its **results** but never bucket data, and never reach another person's data.
-**Already built** (sandbox org `bankingmobile.ca`, folder `MLOps Test` = `838575725788`, region `us-central1`, mock data): Terraform in `infra/`, evidence in `docs/policy-report.md`. You have folder-level rights, so you can also apply the guardrails in `infra/folder-policies/`.
+**Already built** (sandbox org `example.com`, folder `MLOps Test` = `<MLOPS_FOLDER_ID>`, region `us-central1`, mock data): Terraform in `infra/`, evidence in `docs/policy-report.md`. You have folder-level rights, so you can also apply the guardrails in `infra/folder-policies/`.
 
 ## 1. What exists
 
@@ -53,6 +53,17 @@
 | Alternative | Launcher SA with `aiplatform.user` + `serviceAccountUser` on the `sa-dsN` it may launch |
 | Code | Protected `main`, CODEOWNERS on workflows and pipeline code, pin images by digest, no free-form code or SQL as parameters |
 
+### Buckets `tng-aml-tqa-mlt-pl-dsN` (pipeline internals, humans never read them)
+| Who | Access | How |
+|---|---|---|
+| `sa-dsN` | read/write its **own** bucket only | `storage.objectAdmin` on that bucket (explicit grant) |
+| Real users and other runtime SAs | none | no `storage.*` role anywhere |
+| Basic `owner`, `editor`, `viewer` on the project | **can read every bucket** | GCP adds `projectOwner/Editor/Viewer` legacy bindings to each bucket, and the basic roles carry object read. Do not give people basic roles |
+| Default Compute SA | can read every bucket (`roles/editor`) | blocked only because nobody has `actAs` on it; strip Editor |
+| Admin (Owner) | can read every bucket | needs the deny policy to close (break-glass exception) |
+| Settings | uniform bucket-level access, public access prevention | set per bucket in Terraform; also enforce via org policy |
+| Results | **not** in buckets | users read BigQuery `res_dsN` instead |
+
 ### Admins and defaults
 | Principal | Setting |
 |---|---|
@@ -71,12 +82,13 @@
 | Revoke the grant | Denied again, but **not for several minutes** (still allowed 2.5 min after revoke) |
 | `roles/editor` and `roles/owner` permissions | Both include `iam.serviceAccounts.actAs` |
 | Launch with no `service_account` | Denied (needs `actAs` on the default Compute SA) |
+| Bucket access | Only `sa-dsN` lists/writes its own bucket; other SAs and stand-in people denied (15/15). Admin (Owner) read `pl-ds2`: allowed. Live bucket IAM shows explicit `objectAdmin` for `sa-dsN` **plus** GCP default `projectOwner/Editor/Viewer` legacy bindings |
 | Run metadata visibility | Any `aiplatform.user` user lists everyone's runs. `aiplatform.viewer` is also project-wide |
 
 ## 4. Steps for you
 
 1. **Add the real users.** Edit nothing, pass a variable (`email => ds1|ds2|ds3`):
-   `cd infra && terraform apply -var billing_account=00D44D-AF83FB-64DD98 -var 'real_users={"a@bankingmobile.ca"="ds1","b@bankingmobile.ca"="ds2"}'`
+   `cd infra && terraform apply -var billing_account=<BILLING_ACCOUNT_ID> -var 'real_users={"a@example.com"="ds1","b@example.com"="ds2"}'`
    (The state is local to the first tester's laptop. Either get the `infra/` folder with `terraform.tfstate` from them, or `terraform import` as needed, or ask them to run this step.)
 2. **Apply the guardrails** (optional but this is the point of folder rights): `infra/folder-policies/` (org policies + 3 deny policies). Pass `humans` as **one group** and `break_glass` as your admin. The deny-policy permission names are a draft. Record any that the API rejects.
 3. **Connect your launcher** (GitHub Actions + WIF) per section 2. Launch with `service_account=sa-dsN`.
@@ -96,6 +108,15 @@
 | P1 | Pipeline runs as `sa-ds1`, `sa-ds2`, `sa-ds3` | Each reads only its own tags (matrix above) |
 | R1 | U opens the run in the Console | Sees status, graph, metrics, logs |
 | R2 | U opens the pipeline bucket or "view output artifact" | Denied, no content |
+| B1 | U lists and reads `gs://tng-aml-tqa-mlt-pl-ds1/` (own bucket, then another person's) | Denied for both (users hold no `storage.*`) |
+| B2 | `gcloud storage buckets get-iam-policy gs://tng-aml-tqa-mlt-pl-ds1` | Explicit `objectAdmin` for `sa-ds1` only, plus default `projectOwner/Editor/Viewer` legacy bindings. Record it |
+| B3 | Pipeline as `sa-dsN` writes to its own bucket, lists the other two | Own: allowed. Others: denied (run `tests/pipeline/probe.py` or your launcher) |
+| B4 | Temporarily give a test user project `roles/viewer`, then read a bucket | **Expected bypass** (basic Viewer carries object read). Revoke afterwards and record the lag |
+| B5 | Remove the `projectViewer` legacy binding from one bucket, repeat B4 | Record whether the basic role still reads it (project-level permission). Decides whether bucket-level cleanup helps at all |
+| B6 | Admin (Owner) reads a bucket | Allowed today. After `deny-humans-bucket-reads`: denied, break-glass user: allowed and logged |
+| B7 | Launch with no `service_account` (would run as the Editor default Compute SA) | Denied (needs `actAs`). Then remove Editor from that SA and record |
+| B8 | Try to set a bucket ACL, or grant `allUsers` on a bucket | Denied (uniform access, public access prevention) |
+| B9 | Open the run's output artifacts in the Console | Metadata only, no object content |
 | R3 | U reads `res_dsN` | Allowed. Reads `res_dsM` of another person: denied |
 | R4 | U lists all runs | Sees other people's runs (known finding). Check no sensitive parameter appears in them |
 | K1 | U tries `gcloud auth print-access-token --impersonate-service-account=sa-ds1@...` | Denied. After deny policy: still denied for Owner |
