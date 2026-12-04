@@ -1,7 +1,7 @@
 # Feature Store (offline only): permissions, TQA and Prod
 
-Offline store = **BigQuery feature tables in the EDW project** (same policy tags as the sources). The Vertex AI **Feature Group / Features** are metadata in the AML project pointing at those tables. BigQuery decides who reads feature values. Vertex AI IAM only guards the metadata.
-Solid = granted. Dashed red = deliberately not granted. FGR = `datacatalog.categoryFineGrainedReader`.
+**Access = group membership.** Feature tables live in EDW (`feat_<tenant>`) and are **created with the source tags**, so the same data groups that control the source tables control the features. Removing a person or SA from a data group removes access to the source **and** to every tagged feature built from it (tests FS3, R3). Feature Groups (metadata) live in the tenant project.
+Yellow = group (membership = access, bound once). Solid = granted. Dashed red = not granted.
 
 ## TQA
 
@@ -10,96 +10,77 @@ flowchart LR
   classDef human fill:#e8f1ff,stroke:#2b5fc7,color:#0b2a66
   classDef sa fill:#fff4e0,stroke:#c77a00,color:#5a3600
   classDef res fill:#eaf7ee,stroke:#2e8b57,color:#12452a
+  classDef grp fill:#fffbd6,stroke:#b59f00,color:#4a4000
   classDef ext fill:#f3e9ff,stroke:#7a3fc7,color:#3a1566
 
-  CI["GitHub Actions<br/>(external trigger, WIF)"]:::ext
-  FW["sa-feat<br/>feature pipeline"]:::sa
-  SA["sa-dsN<br/>training"]:::sa
-  U["Real user dsN<br/>view only"]:::human
+  P["Person (tenant T)"]:::human
+  RUN["sa-run-T<br/>feature + training pipelines"]:::sa
+  CI["sa-ci-T via GitHub WIF<br/>(wiring: launch, actAs)"]:::ext
+  VAG["Vertex AI service agent"]:::sa
 
-  subgraph EDW["EDW project (TQA)"]
+  GD["GCP-DATA-DOMAIN-PII-READ<br/>(people)"]:::grp
+  GDS["GCP-DATA-DOMAIN-PII-READ-SVC<br/>(tenant SAs)"]:::grp
+  GT["GCP-ML-TQA-T-DS"]:::grp
+
+  subgraph EDW["edw-tqa"]
     SRC["Source tables<br/>tagged columns"]:::res
-    FT["feat_aml.customer_features<br/>OFFLINE STORE (BigQuery)<br/>same tags on columns"]:::res
+    FT["feat_T tables<br/>created WITH source tags<br/>filled by INSERT SELECT"]:::res
+  end
+  subgraph TEN["ml-tqa-T"]
+    FG["Feature Groups<br/>point at feat_T"]:::res
   end
 
-  subgraph AML["AML project (Vertex AI, TQA)"]
-    FG["Feature Group + Features<br/>metadata only"]:::res
-  end
+  P -->|"member"| GD
+  P -->|"member"| GT
+  RUN -->|"member"| GDS
+  GD -->|"bound once: FGR on tag + dataViewer"| SRC
+  GD -->|"same tags apply"| FT
+  GDS -->|"bound once: FGR on tag + dataViewer"| SRC
+  GDS -->|"same tags apply"| FT
+  RUN -->|"wiring: dataEditor on feat_T"| FT
+  CI -->|"wiring: create pipeline, actAs sa-run-T"| RUN
+  GT -->|"bound once: aiplatform.viewer"| FG
+  VAG -->|"wiring: dataViewer on feat_T (metadata only, no tags)"| FT
+  P -.->|"no create or update of Feature Groups,<br/>no write to feat_T"| FG
 
-  CI -->|"workloadIdentityUser"| FW
-  FW -->|"viewer + FGR on 3 tags"| SRC
-  FW -->|"dataEditor<br/>INSERT SELECT, tags kept"| FT
-  FW -->|"aiplatform.user<br/>maintains Feature Group"| FG
-  SA -->|"dataViewer + FGR own tags<br/>training reads"| FT
-  U -->|"aiplatform.viewer"| FG
-  U -->|"dataViewer + FGR own tags<br/>console or notebook, as the user"| FT
-  FG -.->|"points to"| FT
-  U -.->|"no create, update, delete"| FG
-
-  linkStyle 8 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
+  linkStyle 11 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
 ```
 
 ## Production (no humans)
 
 ```mermaid
 flowchart LR
-  classDef human fill:#e8f1ff,stroke:#2b5fc7,color:#0b2a66
   classDef sa fill:#fff4e0,stroke:#c77a00,color:#5a3600
   classDef prod fill:#fde8f3,stroke:#b0307a,color:#5a1038
-  classDef ext fill:#f3e9ff,stroke:#7a3fc7,color:#3a1566
+  classDef grp fill:#fffbd6,stroke:#b59f00,color:#4a4000
+  classDef human fill:#e8f1ff,stroke:#2b5fc7,color:#0b2a66
 
-  CI["GitHub Actions<br/>prod environment, schedule"]:::ext
-  PR["sa-prod-run"]:::sa
-  H["Any person<br/>(data scientist, platform)"]:::human
-  T["TQA identities<br/>sa-dsN, sa-feat, users"]:::human
+  PR["sa-prod-run-T<br/>scheduled by prod CI"]:::sa
+  GP["PROD GCP-DATA-DOMAIN-PII-READ-SVC"]:::grp
+  H["Any person"]:::human
+  SRCP["edw-prod source tables"]:::prod
+  FTP["feat_T (prod), tagged"]:::prod
 
-  subgraph EDWP["EDW project (Prod)"]
-    SRCP["Prod source tables<br/>tagged columns"]:::prod
-    FTP["feat_aml_prod<br/>OFFLINE STORE"]:::prod
-  end
-  subgraph AMLP["AML project (Prod)"]
-    FGP["Feature Group (prod)"]:::prod
-  end
+  PR -->|"member"| GP
+  GP -->|"bound once: FGR + dataViewer"| SRCP
+  GP -->|"same tags"| FTP
+  PR -->|"wiring: dataEditor feat_T"| FTP
+  H -.->|"no prod data group exists for people"| FTP
 
-  CI -->|"workloadIdentityUser"| PR
-  PR -->|"viewer + FGR on its tags"| SRCP
-  PR -->|"dataEditor, tags kept"| FTP
-  PR -->|"aiplatform.user"| FGP
-  FGP -.->|"points to"| FTP
-  H -.->|"no role on prod data"| FTP
-  H -.->|"no role"| FGP
-  T -.->|"no prod role at all"| SRCP
-
-  linkStyle 5,6,7 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
+  linkStyle 4 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
 ```
 
-## Permissions
+## Group bindings (set once) and what removal does
 
-| Env | Principal | Scope | Role | Why |
-|---|---|---|---|---|
-| TQA | `sa-feat` | source datasets | `dataViewer` + FGR on the 3 tags | Reads source columns |
-| | | `feat_aml` | `dataEditor` | Writes features (table created tagged first) |
-| | | AML project | `aiplatform.user`, `bigquery.jobUser` | Feature Group, queries |
-| | `sa-dsN` | `feat_aml` | `dataViewer` + FGR on own tags | Training |
-| | Real user | AML project | `aiplatform.viewer`, `bigquery.jobUser` | View metadata, own queries |
-| | | `feat_aml` | `dataViewer` + FGR own tags | Read features as themselves (console or notebook login) |
-| | Real user | never | `aiplatform.user`, feature admin roles | No create or delete |
-| Prod | `sa-prod-run` | prod sources, `feat_aml_prod` | `dataViewer` + FGR / `dataEditor` | Builds prod features on schedule |
-| | people, TQA identities | prod | **none** | No path to prod data |
+| Group or wiring | Bound to | Remove a member → |
+|---|---|---|
+| `GCP-DATA-<DOMAIN>-PII-READ` | FGR on the domain tag; `dataViewer` on the source and `feat_*` datasets | Person can no longer read source or feature columns with that tag |
+| `GCP-DATA-<DOMAIN>-PII-READ-SVC` | same | Tenant pipelines fail at the first tagged read (FS4x) |
+| `GCP-ML-TQA-<T>-DS` | `aiplatform.viewer` on `ml-tqa-T` | Feature Group metadata hidden |
+| Wiring `sa-run-T` | `dataEditor` on `feat_T` | n/a (removed with the tenant) |
+| Wiring Vertex AI service agent | `dataViewer` on `feat_*` (metadata; no tag) | n/a |
+
+Rules: never CTAS from tagged sources (tags lost, FS2; untagged copy escapes revocation, R4). Feature column types `FLOAT64`/`INT64`, not `NUMERIC`.
 
 ## Tests
-| ID | Test | Expected |
-|---|---|---|
-| FS1 | Create `customer_features` with tagged columns, then `INSERT … SELECT` as `sa-feat` | Tags stay |
-| FS2 | CTAS the same table (negative control) | No tags: never use |
-| FS3 | ds1, ds2, ds3 read each feature column | Matches the tag matrix |
-| FS4 | Point-in-time training query as `sa-dsN` | Entitled columns only |
-| FS5 | User lists Feature Group | Allowed |
-| FS6 | User creates, edits, deletes Feature Group | Denied |
-| FS7 | Creator without BigQuery access creates a Feature Group | Record |
-| FS8 | View over the feature table: tags carry over? | Record |
-| FS9 | Feature Group in AML, table in EDW | Works cross-project |
-| FS10 | Audit: who read which feature columns | Attributable to `sa-dsN` |
-| FS-P1 | Any person queries `feat_aml_prod` or lists the prod Feature Group | Denied |
-| FS-P2 | Prod features build only through CI schedule as `sa-prod-run` | Yes; manual run denied |
-| FS-P3 | TQA SA or user reads prod EDW | Denied |
+FS1–FS10 and FS4x: results in `test-results.md`. Revocation of feature access: R3 in `../../architecture/secure-ml-platform-design.md` section 3.

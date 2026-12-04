@@ -1,5 +1,7 @@
 # Vertex AI pipeline test plan (for the colleague, real users)
 
+> **Access model: group membership.** In the corporate design every person and service account gets access only as a member of a group bound once to its role or policy tag; removing the member is the revocation. This sandbox cannot create AD groups, so **direct bindings stand in for group membership** (same IAM effect, without the AD sync delay). Design: `docs/architecture/secure-ml-platform-design.md`. Diagrams: `docs/permissions-diagram.md`, `docs/end_to_end/`.
+
 **Goal:** show that a user mapped to `ds1`/`ds2`/`ds3` can trigger a pipeline **only from outside** (CI/portal), see its **results** but never bucket data, and never reach another person's data.
 **Already built** (sandbox org `example.com`, folder `MLOps Test` = `<MLOPS_FOLDER_ID>`, region `us-central1`, mock data): Terraform in `infra/`, evidence in `docs/policy-report.md`. You have folder-level rights, so you can also apply the guardrails in `infra/folder-policies/`.
 
@@ -14,7 +16,7 @@
 | Mock tables | `dom_client.client_profile`, `dom_deposits.account_balance`, `dom_payments.payment_txn` (200 rows) |
 | Tagged columns | client: `full_name`, `tenure_years`. deposits: `account_id`, `cash_bal`. payments: `payer_acct`, `amount` |
 
-**Tag matrix (direct `categoryFineGrainedReader` on the tag, no groups)**
+**Tag matrix** (sandbox: direct `categoryFineGrainedReader` on the tag, standing in for membership of `GCP-DATA-<DOMAIN>-PII-READ` / `-SVC`)
 
 | Tag | ds1 | ds2 | ds3 |
 |---|---|---|---|

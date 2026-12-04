@@ -1,99 +1,42 @@
-PERMISSIONS (plain text)            --> granted        -x-> deliberately NOT granted
-FGR = datacatalog.categoryFineGrainedReader   viewer = bigquery.dataViewer   jobUser = bigquery.jobUser
+PERMISSIONS: VERTEX AI PIPELINES (plain text)
+ACCESS = GROUP MEMBERSHIP. [GR] = group, bound once.  --> granted   -x-> deliberately NOT granted
+FGR = datacatalog.categoryFineGrainedReader   viewer = bigquery.dataViewer   T = tenant
 
 1. WHO CAN DO WHAT
-==================
+  sa-ci-T (GitHub Actions + WIF) --wiring--> create pipeline, actAs sa-run-T only
+  sa-run-T --member--> [GR] GCP-DATA-<DOMAIN>-PII-READ-SVC --> FGR + viewer --> EDW tagged tables
+           --wiring--> aiplatform.user, objectAdmin own bucket pl-T, dataEditor res_T
+  Person   --member--> [GR] GCP-ML-TQA-T-DS --> aiplatform.viewer, logging.viewer, viewer res_T --> runs, results
+           --member--> [GR] GCP-DATA-<DOMAIN>-PII-READ --> FGR + viewer --> EDW tagged tables
+           -x-> storage.* (bucket pl-T)
+           -x-> actAs, tokenCreator, aiplatform.user on sa-run-T
 
-  +--------------------------+                  +--------------------------+
-  | Launcher                 |                  | Real user (mapped to dsN)|
-  | GitHub Actions + WIF     |                  | view only                |
-  +------------+-------------+                  +------+-------+-------+---+
-               |                                       |       |       |
-               | workloadIdentityUser                  |       |       |
-               | (one GitHub actor -> one sa-dsN)      |       |       |
-               v                                       |       |       |
-  +--------------------------+  <-x- no actAs ---------+       |       |
-  | Runtime SA  sa-dsN       |  <-x- no tokenCreator           |       |
-  | the pipeline runs as it  |  <-x- no aiplatform.user        |       |
-  +--+-----+-----+-----+-----+                                 |       |
-     |     |     |     |                                       |       |
-     |     |     |     +--- viewer + jobUser + FGR (its tags) -+-------+--+
-     |     |     |                                             |       |  |
-     |     |     +--- dataEditor ---------------+              |       |  |
-     |     |                                    v              |       |  |
-     |     +--- objectAdmin (own bucket)  +-----------------+  |       |  |
-     |                |                   | res_dsN dataset |<-+ dataViewer
-     |                v                   | (results)       |          |  |
-     |        +---------------+           +-----------------+          |  |
-     |        | bucket pl-dsN |  <-x- no storage.* role ---------------+  |
-     |        | pipeline      |       (user never touches it)             |
-     |        | internals     |                                           |
-     |        +---------------+                                           |
-     |                                                                    |
-     +--- aiplatform.user (runs the job) ---+                             |
-                                            v                             |
-                          +----------------------------------+            |
-                          | Vertex AI pipeline runs          |<-----------+
-                          | status, graph, metrics, logs     | aiplatform.viewer
-                          +----------------------------------+ logging.viewer
+2. COLUMN ACCESS: GROUPS ON POLICY TAGS (sandbox stand-ins in brackets)
+  [GR] GCP-DATA-CLIENT-PII-READ    --FGR--> client PII     members: ds1 (user-alice, sa-ds1)
+  [GR] GCP-DATA-DEPOSITS-PII-READ  --FGR--> deposits PII   members: ds1, ds2 (user-bob, sa-ds2)
+  [GR] GCP-DATA-PAYMENTS-PII-READ  --FGR--> payments PII   members: ds1, ds3 (user-alan, sa-ds3)
+                 client  deposits  payments
+     ds1          yes      yes       yes
+     ds2          no       yes       no
+     ds3          no       no        yes
+  A tagged column needs jobUser + dataViewer + FGR. The data group carries dataViewer + FGR,
+  so removing the member denies the whole table (R1, R8). Sandbox: direct binding = membership.
 
-  EDW project (BigQuery mock data), tables client / deposits / payments,
-  tagged columns protected by policy tags:
-     sa-dsN       --> viewer + jobUser + FGR on its tags
-     real user    --> viewer + jobUser + FGR on its own tags
+3. REMOVAL = REVOCATION
+  access request tool -> remove from group in AD -> sync to Cloud Identity (up to ~1 h)
+    -> IAM propagation (minutes, measured) -> next query: Access Denied
+  also denied: tagged derived tables (feat_T, res_T)
+  not covered: untagged copies (CI blocks CTAS)
 
+4. WHY actAs AND tokenCreator ARE WITHHELD
+  Either one on sa-run-T = everything sa-run-T can read, and it BYPASSES group removal.
+  Only sa-ci-T (via WIF) reaches sa-run-T. No owner / editor for people.
 
-2. COLUMN ACCESS: TAG MATRIX (FGR granted directly on each tag, no groups)
-==========================================================================
-
-  Granted to: the person AND the runtime SA of each allowed reader.
-
-                client PII           deposits PII         payments PII
-                (full_name,          (account_id,         (payer_acct,
-                 tenure_years)        cash_bal)            amount)
-   ds1             YES                  YES                  YES
-   ds2             no                   YES                  no
-   ds3             no                   no                   YES
-
-  Reading a tagged column needs ALL THREE:
-     1. bigquery.jobUser    (project)
-     2. bigquery.dataViewer (dataset)
-     3. FGR                 (the column's policy tag)
-  Untagged columns need only 1 and 2.
-
-
-3. WHY actAs AND tokenCreator ARE WITHHELD
-==========================================
-
-  Person X --x--> actAs on sa-dsN         --> launch a pipeline as sa-dsN --+
-  Person X --x--> tokenCreator on sa-dsN  --> mint a token for sa-dsN ------+
-                                                                            v
-                                          reads everything sa-dsN can read
-                                          (its tags, its bucket, its results)
-
-  Reproduced in tests/tokencreator.sh. Owner and Editor roles also contain
-  actAs, so people get no basic roles.
-  Today only the launcher can reach sa-dsN (WIF actor binding).
-
-
-4. SUMMARY
-==========
-
-  Principal           Scope                 Roles
-  ------------------  --------------------  -----------------------------------------------
-  Real user dsN       AML project           aiplatform.viewer, logging.viewer, bigquery.jobUser
-                      EDW datasets (3)      bigquery.dataViewer
-                      Own policy tags       FGR
-                      res_dsN               bigquery.dataViewer
-                      NEVER                 aiplatform.user, serviceAccountUser,
-                                            serviceAccountTokenCreator, storage.*, owner, editor
-
-  Runtime SA sa-dsN   AML project           aiplatform.user, bigquery.jobUser
-                      EDW datasets (3)      bigquery.dataViewer
-                      Own policy tags       FGR
-                      Own bucket            storage.objectAdmin
-                      res_dsN               bigquery.dataEditor
-
-  Launcher (WIF)      on sa-dsN             iam.workloadIdentityUser, per GitHub actor
-
-  Admins                                    Owner for break-glass only, no tokenCreator
+5. SUMMARY
+  Person    GCP-ML-TQA-T-DS            aiplatform.viewer, logging.viewer, jobUser, viewer res_T
+            GCP-DATA-*-PII-READ        FGR + viewer on the domain
+            never                      aiplatform.user, actAs, tokenCreator, storage.*, owner, editor
+  sa-run-T  GCP-DATA-*-PII-READ-SVC    FGR + viewer on the domain
+            wiring                     aiplatform.user, jobUser, objectAdmin own bucket, dataEditor res_T
+  sa-ci-T   wiring                     workloadIdentityUser (repo/env), serviceAccountUser on sa-run-T
+  Admins    GCP-MLP-BREAKGLASS (PAM)   time-boxed, alerted

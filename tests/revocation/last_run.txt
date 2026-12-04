@@ -1,0 +1,59 @@
+setup
+before revocation
+PASS revocation R0-user-bob user-bob reads tagged cash_bal before removal: expected=ALLOWED actual=ALLOWED 
+PASS revocation R0-sa-ds2 sa-ds2 reads tagged cash_bal before removal: expected=ALLOWED actual=ALLOWED 
+PASS revocation R0-derived user-bob reads tagged derived feature column uc2_features.cash_bal: expected=ALLOWED actual=ALLOWED 
+PASS revocation R0-untagged user-bob reads untagged copy (CTAS) of cash_bal: expected=ALLOWED actual=ALLOWED 
+  open read session CAISDHNjV0FJVmU1b1NIQRoCaWYaAmpz
+I1204 17:09:42.506718  260452 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(19, generation: 1)
+PASS revocation R0-exp user-bob lists experiments (tenant role) before removal: expected=ALLOWED actual=ALLOWED 
+phase 1: remove user-bob and sa-ds2 from the deposits PII tag
+I1204 17:09:44.501609  260528 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:10:05.762414  260730 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:10:48.675175  261108 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:11:10.059556  261302 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:11:34.463560  261560 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+  user-bob tagged column: DENIED after 111s
+I1204 17:11:35.748814  261638 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+  sa-ds2 tagged column: DENIED after 1s
+I1204 17:11:36.956081  261715 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:11:38.121770  261786 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:11:39.269344  261857 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:11:40.326873  261929 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:11:41.854005  262005 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:11:43.248914  262081 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+PASS revocation R1 user-bob removed from tag: tagged column denied: expected=DENIED actual=DENIED took 111s after removal (+ AD sync in corporate)
+PASS revocation R2 sa-ds2 removed from tag: tagged column denied (pipelines too): expected=DENIED actual=DENIED took 1s after removal
+PASS revocation R3 derived feature table created WITH tags: denied too: expected=DENIED actual=DENIED tags on derived tables make revocation cover derived data
+FAIL revocation R4 untagged CTAS copy still readable after removal: expected=DENIED actual=ALLOWED ALLOWED = GAP: untagged copies escape revocation; forbid untagged derived data
+FAIL revocation R5a results of a query run BEFORE removal, fetched by job id AFTER removal: expected=DENIED actual=ALLOWED ALLOWED = GAP: temporary results stay readable by the job owner (~24h)
+PASS revocation R5b identical query re-run with cache allowed: expected=DENIED actual=DENIED ALLOWED = cached results bypass the tag
+FAIL revocation R6 Storage Read API session opened BEFORE removal, read AFTER removal: expected=DENIED actual=ERROR fastavro is required to parse ReadRowResponse messages with Avro bytes. ALLOWED = GAP: open read sessions keep reading (up to 6h)
+PASS revocation R7 untagged column of the same table after tag removal only: expected=ALLOWED actual=ALLOWED tag removal hides tagged columns only; the data group must also carry dataViewer
+phase 2: remove user-bob dataViewer on dom_deposits
+I1204 17:12:07.266515  262464 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:12:31.629665  262734 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:12:52.983002  262930 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:13:14.541463  263145 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+  user-bob whole table: DENIED after 90s
+I1204 17:13:15.726452  263218 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+PASS revocation R8 data group carries dataViewer + FGR: removal denies the whole table: expected=DENIED actual=DENIED took 90s
+phase 3: remove user-bob aiplatform.viewer (tenant group)
+I1204 17:13:16.813050  263289 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:13:18.380644  263363 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:13:39.321883  263631 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(22, generation: 1)
+I1204 17:14:00.393532  263829 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(19, generation: 1)
+I1204 17:14:21.316881  263971 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(19, generation: 1)
+I1204 17:14:45.201527  264237 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(19, generation: 1)
+  user-bob experiments: DENIED after 87s
+I1204 17:14:46.034748  264307 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(19, generation: 1)
+PASS revocation R9 removed from tenant group: experiments, models, derived metrics no longer visible: expected=DENIED actual=DENIED took 87s
+restore
+I1204 17:14:48.350970  264386 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(30, generation: 1)
+I1204 17:14:49.750292  264465 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(30, generation: 1)
+  user-bob re-added: ALLOWED after 1s
+I1204 17:14:51.259219  264535 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(30, generation: 1)
+  sa-ds2 re-added: ALLOWED after 1s
+I1204 17:14:54.109038  264701 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(30, generation: 1)
+PASS revocation R10 re-added to the groups: access returns: expected=ALLOWED actual=ALLOWED user 1s, SA 1s
+done

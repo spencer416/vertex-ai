@@ -1,53 +1,32 @@
 FEATURE STORE (offline only): PERMISSIONS, TQA and PROD (plain text)
---> granted     -x-> deliberately NOT granted
-FGR = datacatalog.categoryFineGrainedReader     viewer = bigquery.dataViewer
-
-WHERE THINGS LIVE
-  EDW project : source tables (tagged) + feat_aml.customer_features (OFFLINE STORE, BigQuery,
-                same policy tags on its columns)
-  AML project : Feature Group + Features (metadata only, points to the BigQuery table)
-  BigQuery decides who reads feature values. Vertex AI IAM only guards the metadata.
+ACCESS = GROUP MEMBERSHIP. [GR] = group, bound once. --> granted   -x-> not granted
+Feature tables feat_<tenant> live in EDW and are CREATED WITH THE SOURCE TAGS, so removing
+someone from a data group removes the source AND every tagged feature built from it.
 
 TQA
-  GitHub Actions (WIF)  --> workloadIdentityUser                  --> sa-feat
+  Person (tenant T) --member--> [GR] GCP-DATA-<DOMAIN>-PII-READ
+                                       --> FGR on tag + dataViewer     --> source tables, feat_T
+                    --member--> [GR] GCP-ML-TQA-T-DS
+                                       --> aiplatform.viewer           --> Feature Groups (metadata)
+                    -x-> create / update Feature Groups, write feat_T
 
-  sa-feat
-      --> viewer + FGR on all 3 tags                              --> source tables
-      --> dataEditor (INSERT SELECT, tags kept)                   --> feat_aml
-      --> aiplatform.user                                         --> Feature Group
-
-  sa-dsN (training)
-      --> dataViewer + FGR on its own tags                        --> feat_aml
-
-  Real user dsN (view only)
-      --> aiplatform.viewer                                       --> Feature Group metadata
-      --> dataViewer + FGR own tags + jobUser (console or notebook, AS THE USER) --> feat_aml
-      -x-> create / update / delete a Feature Group
-      -x-> aiplatform.user, feature admin roles
+  sa-run-T          --member--> [GR] GCP-DATA-<DOMAIN>-PII-READ-SVC
+                                       --> FGR on tag + dataViewer     --> source tables, feat_T
+                    --wiring--> dataEditor on feat_T (writes INSERT ... SELECT, tags kept)
+  sa-ci-T (GitHub WIF) --wiring--> create pipeline, actAs sa-run-T only
+  Vertex AI service agent --wiring--> dataViewer on feat_* (metadata, no tag)
 
 PROD (no humans)
-  GitHub Actions prod environment / schedule --> workloadIdentityUser --> sa-prod-run
-  sa-prod-run
-      --> viewer + FGR on its tags                                --> prod source tables
-      --> dataEditor (tags kept)                                  --> feat_aml_prod
-      --> aiplatform.user                                         --> prod Feature Group
-  Any person                -x-> any role on prod data, buckets or Feature Group
-  TQA identities            -x-> any prod role
+  sa-prod-run-T --member--> [GR] PROD GCP-DATA-<DOMAIN>-PII-READ-SVC --> prod sources, prod feat_T
+  any person    -x-> no prod data group exists for people
 
-TAGS ON FEATURES
-  Create the feature table WITH its policy tags first, then INSERT ... SELECT.
-  A CTAS output has no tags (FS2 proves it).
-  A feature column is readable only if the caller holds the tag of its source column.
-                                   client   deposits   payments
-                           ds1      yes       yes        yes
-                           ds2      no        yes        no
-                           ds3      no        no         yes
+REMOVE A MEMBER
+  from GCP-DATA-*-PII-READ       person loses source + feature columns with that tag
+  from GCP-DATA-*-PII-READ-SVC   tenant pipelines fail at the first tagged read (FS4x)
+  from GCP-ML-TQA-T-DS           Feature Group metadata hidden
 
-TESTS
-  FS1 tagged create + INSERT SELECT keeps tags        FS6 user create/delete Feature Group: denied
-  FS2 CTAS loses tags (negative control)              FS7 creator without BQ access: record
-  FS3 per-person read of each feature column          FS8 view over feature table: tags carry over?
-  FS4 point-in-time training query as sa-dsN          FS9 AML group + EDW table, cross-project
-  FS5 user lists Feature Group: allowed               FS10 audit attributable to sa-dsN
-  FS-P1 person reads prod features: denied            FS-P3 TQA identity reads prod EDW: denied
-  FS-P2 prod features only via CI as sa-prod-run
+RULES
+  never CTAS from tagged sources (FS2: tags lost; R4: untagged copy escapes revocation)
+  feature columns FLOAT64 / INT64, not NUMERIC
+
+TESTS: FS1-FS10, FS4x (test-results.md); revocation R3 (architecture doc, section 3)

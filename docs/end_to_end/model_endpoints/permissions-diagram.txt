@@ -1,48 +1,23 @@
 MODEL ENDPOINTS: PERMISSIONS, TQA and PROD (plain text)
---> granted     -x-> deliberately NOT granted
-
-WHAT IT IS
-  An endpoint serves a registered model. The deployed model RUNS AS a service account
-  (sa-serve-dsN in TQA, sa-prod-serve in Prod). If none is set it falls back to a default
-  identity: always set it. Deploy = CI only. Call = a separate, narrow permission.
+ACCESS = GROUP MEMBERSHIP. [GR] = group, bound once. --> granted   -x-> not granted
+The invoker role is project-wide: one holder can call EVERY endpoint in the project (EP5).
+So the tenant project is the boundary, and removing an app SA from -INVOKERS stops its calls.
 
 TQA (optional test endpoint)
-  GitHub Actions (WIF) --> workloadIdentityUser                   --> sa-dsN
-  sa-dsN
-      --> aiplatform.user (endpoints deploy)                      --> Endpoint ep-dsN
-      --> serviceAccountUser on sa-serve-dsN ONLY                 --> attaches serving identity
-  sa-serve-dsN
-      --> objectViewer on its own bucket                          --> model artifact
-      -x-> BigQuery, policy tags (a prediction server needs no data)
-  Endpoint --> service agent writes request/response log          --> BigQuery log (no tags)
-  Invoker (person or app SA)
-      --> tngEndpointInvoker (endpoints.predict, get only)        --> Endpoint
-  Real user dsN (view only)
-      --> aiplatform.viewer                                       --> sees endpoints
-      -x-> deploy / undeploy / delete, actAs on sa-serve-dsN
+  sa-ci-T (GitHub WIF) --wiring--> deploy, actAs sa-serve-T --> endpoint
+  endpoint runs as sa-serve-T --wiring--> objectViewer own bucket (no BigQuery, no tags)
+  Test caller --member--> [GR] GCP-ML-TQA-T-INVOKERS --> tngEndpointInvoker (predict only)
+  Person      --member--> [GR] GCP-ML-TQA-T-DS       --> aiplatform.viewer
+              -x-> deploy, undeploy, delete
 
 PROD (private, no humans)
-  [approved release, protected prod environment]
-        v
-  sa-ci-deploy (GitHub Actions)
-      --> aiplatform.user (deploy, canary, rollback)              --> private endpoint (PSC) / batch
-      --> serviceAccountUser on sa-prod-serve ONLY
-  sa-prod-serve
-      --> objectViewer                                            --> prod model bucket
-  App / batch invoker SA
-      --> tngEndpointInvoker (predict only)                       --> prod endpoint
-  Endpoint --> logs to a tagged prod table
-  Any person   -x-> deploy, predict, console access
+  sa-ci-deploy-T (protected environment) --wiring--> deploy, canary, rollback
+  endpoint (PSC private) runs as sa-prod-serve-T
+  Application SA --member--> [GR] GCP-ML-PROD-T-INVOKERS --> tngEndpointInvoker
+  any person -x-> no prod group, private network only
 
-VERIFY
-  Endpoint IAM is probably project-level: one invoker may call EVERY endpoint.
-  Try an IAM condition on resource.name.
+REMOVE A MEMBER
+  from GCP-ML-<ENV>-T-INVOKERS   that app can no longer call the tenant's endpoints
+  from GCP-ML-TQA-T-DS           endpoints hidden
 
-TESTS  (cost: one n1-standard-2 node; undeploy afterwards)
-  EP1 deploy as sa-dsN with sa-serve-dsN: works          EP6 user without role calls predict: denied
-  EP2 deploy with no service_account: record identity    EP7 serving container reads tagged column: denied
-  EP3 user deploy / undeploy / delete: denied            EP8 request log tables: tags not inherited
-  EP4 invoker calls ep-ds1: allowed                      EP9 public vs private endpoint: record
-  EP5 same invoker calls ep-ds2: expected allowed        EP10 ds2 lists ds1's endpoints: visible
-  EP-P1 prod deploy outside CI: denied                   EP-P3 CI rollback moves alias back: works
-  EP-P2 person calls prod endpoint: denied
+TESTS: EP1-EP10 (test-results.md)

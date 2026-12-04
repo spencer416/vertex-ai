@@ -1,5 +1,7 @@
 # Test plan: Feature Store, Model Registry, Model Endpoints, Workbench notebooks, Experiments
 
+> **Access model: group membership.** In the corporate design every person and service account gets access only as a member of a group bound once to its role or policy tag; removing the member is the revocation. This sandbox cannot create AD groups, so **direct bindings stand in for group membership** (same IAM effect, without the AD sync delay). Design: `docs/architecture/secure-ml-platform-design.md`. Diagrams: `docs/permissions-diagram.md`, `docs/end_to_end/`.
+
 Same principle as the pipelines: **identity + policy tags + no human launches or deploys**. Everything a human can do is view. Everything that changes state is done by a runtime SA launched from CI. Diagrams: `docs/end_to_end/<component>/permissions-diagram.{md,txt}`.
 
 ## Where does the Feature Store live?

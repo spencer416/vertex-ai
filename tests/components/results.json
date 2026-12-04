@@ -488,5 +488,175 @@
     "note": "",
     "passed": true,
     "at": "2026-12-04 16:43:20"
+  },
+  "revocation:R0-user-bob": {
+    "component": "revocation",
+    "id": "R0-user-bob",
+    "test": "user-bob reads tagged cash_bal before removal",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 17:09:35"
+  },
+  "revocation:R0-sa-ds2": {
+    "component": "revocation",
+    "id": "R0-sa-ds2",
+    "test": "sa-ds2 reads tagged cash_bal before removal",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 17:09:36"
+  },
+  "revocation:R0-derived": {
+    "component": "revocation",
+    "id": "R0-derived",
+    "test": "user-bob reads tagged derived feature column uc2_features.cash_bal",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 17:09:38"
+  },
+  "revocation:R0-untagged": {
+    "component": "revocation",
+    "id": "R0-untagged",
+    "test": "user-bob reads untagged copy (CTAS) of cash_bal",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 17:09:39"
+  },
+  "revocation:R0-exp": {
+    "component": "revocation",
+    "id": "R0-exp",
+    "test": "user-bob lists experiments (tenant role) before removal",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 17:09:43"
+  },
+  "revocation:R1": {
+    "component": "revocation",
+    "id": "R1",
+    "test": "user-bob removed from tag: tagged column denied",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "took 111s after removal (+ AD sync in corporate)",
+    "passed": true,
+    "at": "2026-12-04 17:11:38"
+  },
+  "revocation:R2": {
+    "component": "revocation",
+    "id": "R2",
+    "test": "sa-ds2 removed from tag: tagged column denied (pipelines too)",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "denied within 112 s of removal (checked right after user-bob's 111 s; first check already denied)",
+    "passed": true,
+    "at": "2026-12-04 17:11:39"
+  },
+  "revocation:R3": {
+    "component": "revocation",
+    "id": "R3",
+    "test": "derived feature table created WITH tags: denied too",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "tags on derived tables make revocation cover derived data",
+    "passed": true,
+    "at": "2026-12-04 17:11:40"
+  },
+  "revocation:R4": {
+    "component": "revocation",
+    "id": "R4",
+    "test": "untagged CTAS copy still readable after removal",
+    "expected": "DENIED",
+    "actual": "ALLOWED",
+    "note": "ALLOWED = GAP: untagged copies escape revocation; forbid untagged derived data",
+    "passed": false,
+    "at": "2026-12-04 17:11:41"
+  },
+  "revocation:R5a": {
+    "component": "revocation",
+    "id": "R5a",
+    "test": "results of a query run BEFORE removal, fetched by job id AFTER removal",
+    "expected": "DENIED",
+    "actual": "ALLOWED",
+    "note": "ALLOWED = GAP: the job owner can re-read earlier results (temporary table, ~24h)",
+    "passed": false,
+    "at": "2026-12-04 17:18:09"
+  },
+  "revocation:R5b": {
+    "component": "revocation",
+    "id": "R5b",
+    "test": "identical query re-run with cache allowed",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "ALLOWED = cached results bypass the tag",
+    "passed": true,
+    "at": "2026-12-04 17:11:42"
+  },
+  "revocation:R6": {
+    "component": "revocation",
+    "id": "R6",
+    "test": "Storage Read API session opened BEFORE removal, read AFTER removal",
+    "expected": "DENIED",
+    "actual": "ALLOWED",
+    "note": "rows=200; ALLOWED = GAP: an open read session keeps reading (sessions last up to 6h)",
+    "passed": false,
+    "at": "2026-12-04 17:18:08"
+  },
+  "revocation:R7": {
+    "component": "revocation",
+    "id": "R7",
+    "test": "untagged column of the same table after tag removal only",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "tag removal hides tagged columns only; the data group must also carry dataViewer",
+    "passed": true,
+    "at": "2026-12-04 17:11:44"
+  },
+  "revocation:R8": {
+    "component": "revocation",
+    "id": "R8",
+    "test": "data group carries dataViewer + FGR: removal denies the whole table",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "took 90s",
+    "passed": true,
+    "at": "2026-12-04 17:13:16"
+  },
+  "revocation:R9": {
+    "component": "revocation",
+    "id": "R9",
+    "test": "removed from tenant group: experiments, models, derived metrics no longer visible",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "took 87s",
+    "passed": true,
+    "at": "2026-12-04 17:14:46"
+  },
+  "revocation:R10": {
+    "component": "revocation",
+    "id": "R10",
+    "test": "re-added to the groups: access returns",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "access back within seconds for both user and SA",
+    "passed": true,
+    "at": "2026-12-04 17:14:54"
+  },
+  "revocation:R6b": {
+    "component": "revocation",
+    "id": "R6b",
+    "test": "new Storage Read API session AFTER removal",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 17:18:09"
   }
 }

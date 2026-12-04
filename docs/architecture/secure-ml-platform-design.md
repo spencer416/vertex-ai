@@ -1,89 +1,155 @@
-# Secure ML Platform on GCP: Architecture Design
+# Secure ML Platform on GCP: Architecture and Operations
 
-Status: **draft for Security review** · Scope: Vertex AI (Pipelines, Feature Store offline, Experiments, Model Registry, Endpoints), BigQuery with policy tags, Workbench (TQA only).
-Evidence: sandbox tests in `docs/end_to_end/*/test-results.md` and `tests/` (IDs such as **EX5** refer to those results).
+Status: **draft for Security review** · Scope: Vertex AI (Pipelines, Feature Store offline, Experiments, Model Registry, Endpoints), BigQuery with policy tags, Workbench (TQA only), VPC Service Controls, network, operations.
+Evidence: sandbox tests (`docs/end_to_end/test-results.md`, `tests/`). IDs such as **R4** or **EX5** refer to those results.
 
 ---
 
-## 1. Decisions on one page
+## 0. The design on one page
 
-| # | Decision | Why (evidence) |
+**Core concept: access = group membership.** Every person and every service account gets data and view access **only** as a member of a group. Each group is bound to its role or policy tag **once**. Taking a user or SA out of the group removes the access: after the AD sync (up to about 1 hour) plus IAM propagation (measured **≤ 2 minutes**). Nobody, including Terraform, grants access to an individual.
+
+| # | Decision | Evidence |
 |---|---|---|
-| D1 | **Multi-tenant platform, single-tenant projects.** Shared platform projects (network, CI, registry, logging, keys) serve many tenants. Each **tenant gets its own Vertex AI project**, created by a project factory. | Vertex AI metadata, experiments, models and endpoint IAM are **project-wide** (EX4, EX5, MR3, EP5, EP10). One shared runtime project cannot keep tenants apart. |
-| D2 | **Tenant = people with the same data entitlement** (same policy tags, same risk tier), not one model. Use cases of one tenant share its project. A use case that needs different data becomes a new tenant. | Keeps the project count low (the "easy" part of multi-tenancy) without crossing a data boundary. |
-| D3 | **One VPC-SC perimeter per environment** (TQA, Prod) around every platform, data and tenant project. **No egress to anything outside the two perimeters.** No bridge between TQA and Prod. The only cross-perimeter path is one read-only promotion pull (R3). | Stops copies to any project or bucket outside the perimeter, including over Google APIs. IAM alone cannot do this (finding NB-N6). |
-| D4 | **No internet path.** Shared VPC, private subnets, no external IPs, no Cloud NAT, `restricted.googleapis.com` only, egress firewall deny. Packages come from Artifact Registry remote repos inside the perimeter. | Workloads and notebooks cannot reach outside the perimeter by any route. |
-| D5 | **People view; machines change.** People never hold `aiplatform.user`, `actAs`, `tokenCreator` or `storage.*`. Every run, deploy and promotion is done by a tenant SA, launched from CI after review. | tokenCreator or actAs = full bypass (T2, tokencreator tests). |
-| D6 | **Data access follows policy tags granted to groups.** Writes go to tagged tables (create, then `INSERT … SELECT`). Derived data inherits source tags. | CTAS drops tags (FS2). Derived metrics leak (EX5). |
-| D7 | **Separate duty groups, sourced from Active Directory.** Platform engineering, operations, security, data stewards and tenants are different AD groups synced to Cloud Identity. Data-access groups (per tag, steward-approved) are separate from tenant groups. Service accounts get grants directly through Terraform, never through AD. | Colleague's review; regulated bank. |
-| D8 | **Production has no human path.** No notebooks, no console data access. CI pulls only approved releases. | Least privilege; audit. |
-| D9 | **Every finding has a guardrail**: org policy, IAM deny, VPC-SC or a CI check (section 10). | Defence in depth. |
+| D1 | **Access = group membership; removal = revocation.** Data groups per policy tag (people and `-SVC` for SAs) carry FGR + `dataViewer`. Tenant groups carry view roles. | R1, R2, R8, R9 |
+| D2 | **Derived data must carry the source tags** (feature and result tables are created with tags, then `INSERT … SELECT`). Then removal covers derived data too. Untagged copies are blocked. | R3 vs R4 |
+| D3 | **Multi-tenant platform, one project per tenant.** Tenant = people with the same data entitlement. Vertex AI visibility is project-wide, so the tenant project + tenant group is the boundary. | EX4, EX5, MR3, MR5, EP5 |
+| D4 | **One VPC-SC perimeter per environment, no egress.** Nothing leaves the perimeter, even over Google APIs. | design; V1–V13 |
+| D5 | **No internet path.** No external IPs, no NAT, `restricted.googleapis.com` only, private endpoints. | NB-N1–N5 (design) |
+| D6 | **People view; machines change.** People never hold `aiplatform.user`, `actAs`, `tokenCreator` or `storage.*`; those would bypass group removal. | T2, tokencreator |
+| D7 | **Three layers, three owners.** Platform builds resources (cannot set IAM). IAM/Security binds groups once. AD membership grants access. | — |
+| D8 | **Production has no human path.** No prod group gives a person data or console access. | — |
+| D9 | **Simple to operate:** one-time setup, a short per-tenant runbook, and zero GCP work for joiners and leavers. | section 11 |
 
 ---
 
-## 2. What we are protecting against
+## 1. Access = group membership
 
-| Threat | Example | Primary control | Backup control |
+```mermaid
+flowchart LR
+  classDef human fill:#e8f1ff,stroke:#2b5fc7,color:#0b2a66
+  classDef sa fill:#fff4e0,stroke:#c77a00,color:#5a3600
+  classDef grp fill:#fffbd6,stroke:#b59f00,color:#4a4000
+  classDef res fill:#eaf7ee,stroke:#2e8b57,color:#12452a
+  classDef ad fill:#f3e9ff,stroke:#7a3fc7,color:#3a1566
+
+  IGA["Access request tool<br/>approvals: manager,<br/>data steward, tenant owner"]:::ad
+  P["Person"]:::human
+  S["Service account<br/>sa-run-T"]:::sa
+  GD["GCP-DATA-DOMAIN-PII-READ"]:::grp
+  GDS["GCP-DATA-DOMAIN-PII-READ-SVC"]:::grp
+  GT["GCP-ML-ENV-T-DS"]:::grp
+  TAG["Policy tag + datasets<br/>(BigQuery)"]:::res
+  PRJ["Tenant project<br/>(Vertex AI views)"]:::res
+
+  IGA -->|"add / remove"| GD
+  IGA -->|"add / remove"| GDS
+  IGA -->|"add / remove"| GT
+  P -->|"member"| GD
+  P -->|"member"| GT
+  S -->|"member"| GDS
+  GD -->|"bound ONCE: FGR + dataViewer"| TAG
+  GDS -->|"bound ONCE: FGR + dataViewer"| TAG
+  GT -->|"bound ONCE: viewer roles"| PRJ
+```
+
+**Group catalogue**
+| Group | Members | Bound once to | Remove a member → |
 |---|---|---|---|
-| T1 Data leaves the company | Copy a table to a personal project, `gsutil cp` to an outside bucket, `curl` to the internet | **VPC-SC perimeter** (no egress) | No internet route, org policies, Data Access audit logs |
-| T2 Tenant A reads tenant B's data | ds2 reads client PII owned by ds1's use case | Policy tags + separate tenant projects | Audit logs, CI lineage check |
-| T3 Leak through derived data | Metric, feature or model built from a tagged column becomes visible to others | Tenant project isolation (EX5) | CI: logged metrics allow-list, model `data_tags` label |
-| T4 Privilege escalation | Person mints a token for a runtime SA, or launches a job as it | No tokenCreator/actAs for people (IAM deny) | Org policy: no SA keys |
-| T5 Confused deputy | A tenant SA asks Vertex AI to read another tenant's bucket | **Separate projects** (MR5) | CI check: artifact URI in own bucket |
-| T6 Stolen credentials used from outside | Leaked token used from a laptop at home | VPC-SC access levels (corporate devices / IP) | Short-lived WIF tokens only, no keys |
-| T7 Insider admin | Platform admin reads data | Admins hold no data roles and no tags | Break-glass with alerting |
-| T8 Supply chain | Malicious package or image | Artifact Registry remote repo + scanning, image by digest | Binary Authorization (optional) |
+| `GCP-DATA-<DOMAIN>-PII-READ` | people | `categoryFineGrainedReader` on the domain PII tag; `dataViewer` on domain and feature datasets | BigQuery on that domain denied, including tagged derived tables |
+| `GCP-DATA-<DOMAIN>-PII-READ-SVC` | tenant SAs | same | Tenant pipelines fail at the first tagged read |
+| `GCP-ML-<ENV>-<T>-DS` | tenant data scientists | `aiplatform.viewer`, `logging.viewer`, `bigquery.jobUser`, `dataViewer` on `res_T`, `notebooks.runner` (TQA) | Runs, experiments, models, endpoints and notebook hidden |
+| `GCP-ML-<ENV>-<T>-INVOKERS` | application SAs | custom `tngEndpointInvoker` (predict only) | App can no longer call the tenant's endpoints |
+| `GCP-ML-<T>-APPROVERS` | approvers | GitHub protected environments | Cannot approve |
+| `GCP-MLP-OPS` / `-SECURITY` / `-PLATFORM-ENG` | duty teams | section 9 | Duty removed |
+| `GCP-MLP-BREAKGLASS` | none standing | Privileged Access Manager, time-boxed | — |
+
+Why two data groups per tag: people and workloads are approved by different processes and reviewed differently. An auditor's question "who and what can read client PII?" is answered by two groups.
+
+**Wiring (not group-based, set once per tenant, gives no data access):** WIF from the tenant's GitHub repo to `sa-ci-T`; `sa-ci-T` actAs on its own `sa-run-T` and `sa-serve-T`; each tenant SA's write access to its own bucket, `feat_T` and `res_T`; the Vertex AI service agent's metadata read on feature datasets.
+
+### 1.1 How AD groups reach GCP
+| | How | Note |
+|---|---|---|
+| **People (recommended: sync)** | Google Cloud Directory Sync (on-prem AD) or Entra ID provisioning → Cloud Identity groups with the same names | Works with every product used here. Workforce Identity Federation is an alternative, but verify policy-tag, Vertex AI and Workbench support first |
+| **Service accounts** | AD cannot hold a Google SA as a user. Two options: (a) an AD **contact object** carrying the SA's e-mail, synced as an external group member; (b) the `-SVC` group lives in Cloud Identity only, managed through the **same access request tool** via its Google connector | **Verify** option (a) with your sync tool. Either way, removal happens in one place, with one approval trail |
+
+Sync interval: configure 15–60 minutes. Leavers are pushed on an event (or a short interval).
 
 ---
 
-## 3. Tenancy options
+## 2. Revocation: measured
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant IGA as Access request tool
+  participant AD as Active Directory
+  participant CI as Cloud Identity
+  participant IAM as GCP IAM
+  participant BQ as BigQuery / Vertex AI
+  IGA->>AD: remove person or SA from group
+  AD->>CI: sync (configured 15–60 min)
+  CI->>IAM: membership change
+  IAM->>BQ: propagation (measured: tags 89–111 s, datasets 90 s, Vertex AI views 87 s)
+  BQ-->>BQ: next query or view: denied
+```
+
+**Sandbox results** (`tests/revocation/`; removal of the binding stands in for group removal, so add the sync interval in production):
+| ID | After removal | Result | Meaning |
+|---|---|---|---|
+| R1 | Person queries a tagged column | **Denied after 111 s** (re-run: 89 s) | Membership removal works for people |
+| R2 | Pipeline SA queries a tagged column | **Denied** (≤ 111 s) | Works for workloads; pipelines stop at the next read |
+| R3 | Tagged **derived** feature table | **Denied** | Derived data created with tags is covered |
+| R4 | **Untagged** copy (CTAS) | **Still readable: GAP** | Untagged derived data escapes revocation → block CTAS, require tags (D2) |
+| R5a | Results of a query run **before** removal, fetched by job ID | **Still readable: GAP** (twice) | The job owner can re-read their own earlier results (temporary table, about 24 h) |
+| R5b | Same query again (cache) | **Denied** | Cache does not bypass |
+| R6 | Storage Read API session opened **before** removal | **Still readable: GAP** (200 rows) | An open read session keeps working (sessions last up to 6 h). A **new** session is denied (R6b) |
+| R7 | Untagged column after removal from the tag only | Readable | So the data group must also carry `dataViewer` |
+| R8 | Whole table after removal from the full data group | **Denied after 90 s** | Data group = FGR + `dataViewer` |
+| R9 | Vertex AI experiments after removal from the tenant group | **Denied after 87 s** | Tenant views follow membership |
+| R10 | Re-added to the groups | **Allowed within seconds** | Onboarding works the same way |
+
+**What removal does not cover, and the control**
+| Gap | Control |
+|---|---|
+| Untagged copies (R4) | CI blocks CTAS and untagged output tables; daily scan for untagged columns in `feat_*` / `res_*`; tables created by the platform with tags |
+| Earlier results and open sessions (R5a, R6) | Accept the short window, or for urgent cases **disable the account** (Cloud Identity suspend for people, `gcloud iam service-accounts disable` for SAs). Keep exports to GCS blocked |
+| Data already seen | Managed devices, console download limits, VPC-SC, audit |
+| Someone holding `actAs` / `tokenCreator` on an SA in the group | Never granted to people (deny policy); then group removal cannot be bypassed |
+
+---
+
+## 3. Tenancy: one project per tenant
+
+| | One shared project | Project per use case | **Platform + project per tenant** |
+|---|---|---|---|
+| Other tenants' experiments, models, endpoints visible | **Yes** (EX4, MR3, EP10) | No | No |
+| Derived-metric leak (EX5) | **Yes** | No | No |
+| Confused deputy via service agent (MR5) | **Yes** | No | No |
+| Endpoint invoker scope (EP5) | **All endpoints** | Own | Own tenant |
+| Projects to run | 1 | hundreds | tens |
+| **Security acceptable** | **No** | Yes | **Yes** |
+
+**Tenant** = a team whose members all hold the same data groups (same tags, same risk tier). Use cases of that team share the tenant project. A use case that needs other data becomes a new tenant. Someone working for two tenants is a member of both tenants' groups; the tenant SAs, not people, carry pipeline data access, so data cannot be mixed through a pipeline.
 
 ```mermaid
 flowchart TB
-  classDef bad fill:#ffe9e9,stroke:#d12f2f,color:#6b1111
-  classDef ok fill:#fff4e0,stroke:#c77a00,color:#5a3600
-  classDef good fill:#eaf7ee,stroke:#2e8b57,color:#12452a
-
-  subgraph A["Option A: one shared project, all tenants"]
-    A1["ml-shared<br/>every pipeline, experiment,<br/>model, endpoint of every tenant"]:::bad
-  end
-  subgraph B["Option B: one project per model / use case"]
-    B1["uc-churn"]:::ok
-    B2["uc-deposits"]:::ok
-    B3["uc-fraud"]:::ok
-    B4["... hundreds of projects"]:::ok
-  end
-  subgraph C["Option C (recommended): shared platform + one project per tenant"]
-    CP["Platform projects<br/>network, CI, registry, logs, keys"]:::good
-    C1["tenant-retail-analytics<br/>uc-churn, uc-nba"]:::good
-    C2["tenant-deposits<br/>uc-forecast"]:::good
-    C3["tenant-fincrime<br/>uc-fraud, uc-aml"]:::good
-    CP --- C1
-    CP --- C2
-    CP --- C3
-  end
+  classDef plat fill:#fff4e0,stroke:#c77a00,color:#5a3600
+  classDef ten fill:#fde8f3,stroke:#b0307a,color:#5a1038
+  classDef data fill:#eaf7ee,stroke:#2e8b57,color:#12452a
+  P1["Platform projects (shared)<br/>network, CI, registry, logs, keys"]:::plat
+  E1["EDW (shared)<br/>tables, policy tags, feat_T"]:::data
+  T1["ml-tqa-retail<br/>churn, next-best-offer"]:::ten
+  T2["ml-tqa-deposits<br/>forecast"]:::ten
+  T3["ml-tqa-fincrime<br/>fraud, AML"]:::ten
+  P1 --- T1
+  P1 --- T2
+  P1 --- T3
+  E1 --- T1
+  E1 --- T2
+  E1 --- T3
 ```
-
-| | A: single project | B: per use case | **C: platform + per tenant** |
-|---|---|---|---|
-| Experiments, models, endpoints visible to other tenants | **Yes** (EX4, MR3, EP10) | No | No |
-| Derived-metric leak across tenants | **Yes** (EX5) | No | No |
-| Confused deputy across tenants | **Yes** (MR5) | No | No |
-| Endpoint invoker scope | **All endpoints** (EP5) | Own | Own tenant |
-| Per-tenant VPC-SC / audit / billing | No | Yes | Yes |
-| Number of projects | 1 | Very many | Tens |
-| Onboarding a use case | Grant only | New project | Same tenant: config only. New data: new project (factory) |
-| Security acceptable | **No** | Yes | **Yes** |
-| Operations effort | Low | High | Medium (automated) |
-
-**Recommendation: C.** It is still "multi-tenant" where it is safe: one network, one CI, one registry, one perimeter, one set of policies. It is single-tenant only where GCP's controls stop at the project, which is the Vertex AI runtime.
-
-**When may two use cases share a tenant project?** Only when **all** hold:
-1. The same people can see both (same group).
-2. The same policy tags (or one is a subset whose owner holds all tags).
-3. The same environment and risk tier.
-
-Otherwise create a new tenant project.
 
 ---
 
@@ -97,45 +163,29 @@ flowchart TB
   classDef data fill:#eaf7ee,stroke:#2e8b57,color:#12452a
   classDef ten fill:#fde8f3,stroke:#b0307a,color:#5a1038
 
-  ORG["Organization<br/>org policies, IAM deny at the top"]:::org
-  F["Folder: ML Platform"]:::fold
-  FT["Folder: TQA<br/>Perimeter PERIM-TQA"]:::fold
-  FP["Folder: Prod<br/>Perimeter PERIM-PROD"]:::fold
-  FS["Folder: Shared, outside perimeters<br/>org logging sink, security tooling"]:::fold
-
+  ORG["Organization"]:::org
+  F["Folder ML Platform<br/>org policies + IAM deny"]:::fold
+  FT["Folder TQA<br/>PERIM-TQA"]:::fold
+  FP["Folder Prod<br/>PERIM-PROD"]:::fold
   ORG --> F
   F --> FT
   F --> FP
-  F --> FS
-
-  FT --> TNET["net-host-tqa<br/>Shared VPC, DNS, firewall"]:::plat
-  FT --> TOPS["ops-tqa<br/>Artifact Registry, CI SAs, KMS"]:::plat
-  FT --> TEDW["edw-tqa<br/>BigQuery, policy tags, feat_* datasets"]:::data
-  FT --> TT1["ml-tqa-tenant-a<br/>Vertex AI, buckets, res dataset"]:::ten
-  FT --> TT2["ml-tqa-tenant-b"]:::ten
-
-  FP --> PNET["net-host-prod"]:::plat
-  FP --> POPS["ops-prod<br/>release registry, CI deploy SAs, KMS"]:::plat
-  FP --> PEDW["edw-prod"]:::data
-  FP --> PT1["ml-prod-tenant-a"]:::ten
-  FP --> PT2["ml-prod-tenant-b"]:::ten
-
-  FS --> LOG["sec-logging<br/>locked log buckets, SIEM export"]:::plat
+  FT --> TN["net-host-tqa"]:::plat
+  FT --> TO["ops-tqa<br/>registry, CI SAs, KMS"]:::plat
+  FT --> TE["edw-tqa<br/>tables, policy tags, feat_*"]:::data
+  FT --> TT["ml-tqa-T (per tenant)"]:::ten
+  FP --> PN["net-host-prod"]:::plat
+  FP --> PO["ops-prod<br/>release registry, KMS"]:::plat
+  FP --> PE["edw-prod"]:::data
+  FP --> PT["ml-prod-T (per tenant)"]:::ten
+  ORG --> SL["sec-logging<br/>org sink, locked buckets"]:::plat
 ```
 
-| Project | Contains | Who can change it |
-|---|---|---|
-| `net-host-<env>` | Shared VPC, subnets, firewall, Cloud DNS for `restricted.googleapis.com`, PSC endpoints | Network team via Terraform |
-| `ops-<env>` | Artifact Registry (remote repos for PyPI and images, release repo), CI service accounts, KMS keys | Platform engineering via Terraform |
-| `edw-<env>` | Source datasets, taxonomies and policy tags, feature datasets `feat_<tenant>` | Data engineering via Terraform; tags by data stewards |
-| `ml-<env>-<tenant>` | Vertex AI (pipelines, Feature Groups, experiments, registry, endpoints), pipeline buckets, results dataset | **Only** the tenant's CI identity at runtime; structure by the project factory |
-| `sec-logging` | Org-level log sink, locked buckets, SIEM export | Security |
-
-The policy taxonomy lives once per environment in `edw-<env>`. Feature tables stay in EDW next to their sources, so tags and lineage stay under data governance. Feature Groups in the tenant project point at them, which was tested cross-project (FS9).
+Policy taxonomies live once per environment in `edw-<env>`; data groups are bound there once per tag. Feature tables stay in EDW next to their sources; Feature Groups in the tenant project point at them (FS9).
 
 ---
 
-## 5. Perimeter design (VPC Service Controls)
+## 5. Perimeter (VPC Service Controls)
 
 ```mermaid
 flowchart LR
@@ -144,31 +194,21 @@ flowchart LR
   classDef ci fill:#f3e9ff,stroke:#7a3fc7,color:#3a1566
   classDef human fill:#e8f1ff,stroke:#2b5fc7,color:#0b2a66
 
-  subgraph PT["PERIM-TQA (enforced)"]
-    direction TB
-    T1["net-host-tqa"]:::perim
-    T2["ops-tqa"]:::perim
-    T3["edw-tqa"]:::perim
-    T4["ml-tqa-tenant-*"]:::perim
+  subgraph PT["PERIM-TQA"]
+    T1["net-host, ops, edw, ml-tqa-*"]:::perim
   end
-
-  subgraph PP["PERIM-PROD (enforced)"]
-    direction TB
-    P1["net-host-prod"]:::perim
-    P2["ops-prod"]:::perim
-    P3["edw-prod"]:::perim
-    P4["ml-prod-tenant-*"]:::perim
+  subgraph PP["PERIM-PROD"]
+    P1["net-host, ops, edw, ml-prod-*"]:::perim
   end
-
-  GH["GitHub Actions<br/>WIF OIDC"]:::ci
-  CORP["Corporate users<br/>managed device + corp IP"]:::human
+  GH["GitHub Actions (WIF)"]:::ci
+  CORP["Corporate user<br/>managed device + corp IP"]:::human
   NET["Internet, personal projects,<br/>any other GCP project"]:::out
 
-  GH -->|"ingress rule: only the tenant CI SAs,<br/>only aiplatform + artifactregistry"| PT
-  GH -->|"ingress rule: prod deploy SA,<br/>protected environment only"| PP
-  CORP -->|"access level: corp device + IP<br/>console and BigQuery read"| PT
-  CORP -.->|"no access level for people"| PP
-  T2 -->|"R3 read-only pull: sa-promote runs INSIDE PROD,<br/>reads only the ops-tqa release repo"| P2
+  GH -->|"R1 ingress: tenant CI SAs,<br/>aiplatform + artifactregistry only"| PT
+  GH -->|"R4 ingress: prod deploy SA"| PP
+  CORP -->|"R2 access level: console view,<br/>BigQuery as the user"| PT
+  CORP -.->|"no access level"| PP
+  T1 -->|"R3 read-only pull by sa-promote<br/>running inside PROD"| P1
   PT -.->|"no egress"| NET
   PP -.->|"no egress"| NET
   PT -.->|"no bridge: TQA never writes to Prod"| PP
@@ -176,29 +216,20 @@ flowchart LR
   linkStyle 3,5,6,7 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
 ```
 
-**Restricted services (both perimeters):** `aiplatform`, `bigquery`, `bigquerystorage`, `bigquerydatatransfer`, `storage`, `artifactregistry`, `datacatalog`, `bigquerydatapolicy`, `notebooks`, `cloudkms`, `logging`, `monitoring`, `pubsub`, `secretmanager`, `dataflow`, `compute`, `iamcredentials`, `sts`. In practice: **all VPC-SC-supported services** (check the current supported-products list), with the VPC accessible services list set to `RESTRICTED-SERVICES`.
+| Rule | Direction | From → To | Allowed |
+|---|---|---|---|
+| R1 | Ingress TQA | tenant CI SAs (WIF) → `ml-tqa-T`, `ops-tqa` | launch methods, registry push |
+| R2 | Ingress TQA | access level `corp-managed` → TQA projects | console view; BigQuery as the user |
+| R3 | Egress PROD + ingress TQA | `sa-promote` in `ops-prod` → `ops-tqa` release repo | **read only** |
+| R4 | Ingress PROD | `sa-ci-deploy-T` (protected environment) → `ml-prod-T` | deploy, run |
+| R5 | Ingress PROD | break-glass group + `corp-managed` | time-boxed, alerted |
+| — | Egress | anything else | **nothing** |
 
-**Rules**
-| Rule | Direction | From | To | Allowed |
-|---|---|---|---|---|
-| R1 | Ingress TQA | WIF principal set of the tenant CI repo (via SA `sa-ci-<tenant>`) | `ml-tqa-<tenant>`, `ops-tqa` | `aiplatform` launch methods, `artifactregistry` push |
-| R2 | Ingress TQA | Access level `corp-managed` (device policy + corporate egress IP) | TQA projects | Console view, `bigquery` read as the user |
-| R3 | Egress PROD + matching ingress TQA | `sa-promote` running on a self-hosted runner in `ops-prod` | `ops-tqa` release repo and release bucket only | `artifactregistry` **read**, `storage` **read**. Data flows TQA → Prod and never leaves the two perimeters |
-| R4 | Ingress PROD | `sa-ci-deploy-<tenant>` (GitHub protected environment) | `ml-prod-<tenant>` | `aiplatform` deploy and run |
-| R5 | Ingress PROD | Break-glass group with access level `corp-managed` | Prod | Time-boxed, alerted |
-| none | **Egress** | any | anything outside the two perimeters | **Nothing.** R3 is the only egress rule, read-only and scoped to one identity and one project |
-
-**Rollout:** first in **dry-run** mode for at least two weeks. Collect violations from the audit log (`protoPayload.metadata.@type="type.googleapis.com/google.cloud.audit.VpcServiceControlAuditMetadata"`), add only justified ingress rules, then enforce. The dry-run test cases are in section 12.
-
-**Known VPC-SC caveats to accept or mitigate**
-- The GitHub-hosted runner is outside the perimeter. Rule R1 lets **only** that identity in, and **only** the methods it needs. Stronger: self-hosted runners on GKE or VMs inside `ops-<env>` (no ingress rule needed for API calls).
-- The console works through ingress via access levels. Without R2, people cannot even view.
-- Vertex AI service agents act inside the perimeter, so they are covered. Cross-tenant deputy risk (MR5) is solved by separate projects, not by the perimeter.
-- A perimeter does not separate projects **inside** it from each other. Tenant isolation is IAM plus projects. The perimeter stops data leaving the company.
+Restricted services: **all VPC-SC-supported services** (at least `aiplatform`, `bigquery`, `bigquerystorage`, `storage`, `artifactregistry`, `datacatalog`, `bigquerydatapolicy`, `notebooks`, `cloudkms`, `logging`, `iamcredentials`, `sts`). Roll out in **dry-run** for two weeks, then enforce. A perimeter does not separate projects **inside** it; tenant isolation is groups + projects. The perimeter stops data **leaving the company**.
 
 ---
 
-## 6. Network design
+## 6. Network
 
 ```mermaid
 flowchart TB
@@ -206,333 +237,251 @@ flowchart TB
   classDef res fill:#eaf7ee,stroke:#2e8b57,color:#12452a
   classDef bad fill:#ffe9e9,stroke:#d12f2f,color:#6b1111
 
-  subgraph HOST["net-host-env (Shared VPC host)"]
-    VPC["VPC ml-env<br/>no default network, no auto subnets"]:::net
-    SN1["subnet-ml-tenants<br/>Private Google Access ON"]:::net
-    SN2["subnet-psc<br/>Private Service Connect endpoints"]:::net
-    DNS["Cloud DNS private zones<br/>*.googleapis.com and *.pkg.dev<br/>CNAME to restricted.googleapis.com"]:::net
-    FW["Firewall<br/>egress deny all (priority 65534)<br/>allow 199.36.153.4/30 tcp 443<br/>allow internal only as needed"]:::net
-    VIP["restricted.googleapis.com<br/>199.36.153.4/30<br/>(only VPC-SC-supported APIs)"]:::res
+  subgraph HOST["net-host-env (Shared VPC)"]
+    SN["Private subnets<br/>Private Google Access"]:::net
+    DNS["Private DNS: *.googleapis.com,<br/>*.pkg.dev → restricted.googleapis.com"]:::net
+    FW["Firewall: deny all egress,<br/>allow 199.36.153.4/30:443"]:::net
+    VIP["restricted.googleapis.com<br/>(VPC-SC APIs only)"]:::res
   end
-
-  subgraph TEN["ml-env-tenant (service project)"]
-    PL["Vertex AI Pipelines / training<br/>PSC interface or peering<br/>no public IP"]:::res
-    EP["Private endpoint (PSC)<br/>no public endpoint"]:::res
-    WB["Workbench (TQA only)<br/>no external IP"]:::res
+  subgraph TEN["ml-env-T"]
+    WL["Pipelines, training,<br/>Workbench (TQA)"]:::res
+    EP["Private endpoint (PSC)"]:::res
   end
-
   ONP["Corporate network<br/>Interconnect / VPN"]:::net
   INET["Internet"]:::bad
 
-  SN1 --- PL
-  SN1 --- WB
-  SN2 --- EP
-  PL -->|"Google APIs via"| VIP
-  WB -->|"Google APIs via"| VIP
+  SN --- WL
+  WL -->|"Google APIs"| VIP
   DNS --- VIP
-  ONP -->|"apps call private endpoint"| EP
-  PL -.->|"no NAT, no route"| INET
-  WB -.->|"no NAT, no route"| INET
+  ONP -->|"apps call"| EP
+  WL -.->|"no NAT, no external IP"| INET
 
-  linkStyle 7,8 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
+  linkStyle 4 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
 ```
 
 | Control | Setting |
 |---|---|
-| External IPs | Org policy `compute.vmExternalIpAccess` = deny all |
-| Internet egress | No Cloud NAT, no default route to the internet gateway, egress firewall deny all |
-| Google APIs | Only `restricted.googleapis.com` (DNS override). `private.googleapis.com` is **not** used, because it also serves non-VPC-SC APIs |
-| Packages | Artifact Registry **remote repositories** (PyPI, Docker Hub mirror) in `ops-<env>`, plus vulnerability scanning. Pipelines pin images **by digest** and set no `packages_to_install` from PyPI in Prod |
-| Serving | Endpoints are **private (PSC)**, reachable only from the corporate network. Public endpoint creation is blocked by CI policy |
-| Vertex AI workloads | Run attached to the Shared VPC (PSC interface or peering) so their egress follows the same rules |
-| On-prem | Interconnect or VPN to the host VPC. On-prem DNS forwards `*.googleapis.com` to restricted |
-| Logs | VPC Flow Logs and firewall logs on, to `sec-logging` |
-
-> Note from the sandbox: our demo pipelines installed packages from PyPI (`packages_to_install`). In the corporate design this **fails by intent**. Build a base image with the pinned packages in `ops-<env>` and pass it by digest.
+| External IPs | Org policy `compute.vmExternalIpAccess` deny |
+| Internet | No Cloud NAT, no default internet route, egress firewall deny |
+| Google APIs | `restricted.googleapis.com` only (not `private.googleapis.com`) |
+| Packages | Artifact Registry remote repos + scanning; images by digest; no `pip install` from the internet at run time |
+| Serving | Private (PSC) endpoints only |
+| Logs | VPC Flow Logs, firewall logs → `sec-logging` |
 
 ---
 
-## 7. Identities, groups and separation of duties
-
-```mermaid
-flowchart LR
-  classDef g fill:#e8f1ff,stroke:#2b5fc7,color:#0b2a66
-  classDef sa fill:#fff4e0,stroke:#c77a00,color:#5a3600
-  classDef r fill:#eaf7ee,stroke:#2e8b57,color:#12452a
-
-  G1["grp-mlp-platform-eng<br/>build the platform"]:::g
-  G2["grp-mlp-ops<br/>run and support"]:::g
-  G3["grp-mlp-security<br/>policies, perimeter, audit"]:::g
-  G4["grp-data-stewards-domain<br/>approve tag access"]:::g
-  G5["grp-ml-tenant-X-ds<br/>tenant data scientists"]:::g
-  G6["grp-ml-tenant-X-approvers<br/>approve PRs and releases"]:::g
-  G7["grp-mlp-breakglass<br/>emergency, 2-person"]:::g
-
-  TF["sa-terraform-env<br/>(only via CI on main)"]:::sa
-  CIX["sa-ci-tenant-X<br/>launch, actAs runtime only"]:::sa
-  RX["sa-run-tenant-X<br/>runtime: data + bucket"]:::sa
-  SX["sa-serve-tenant-X<br/>endpoint identity"]:::sa
-
-  G1 -->|"merge to infra repo"| TF
-  TF -->|"creates projects, IAM, network"| R1["All projects"]:::r
-  G2 -->|"viewer, logging, monitoring,<br/>restart jobs via runbook CI"| R1
-  G3 -->|"securityReviewer, VPC-SC admin,<br/>org policy admin"| R1
-  G4 -->|"grant FGR on tags to tenant groups"| TAG["Policy tags"]:::r
-  G5 -->|"aiplatform.viewer, BigQuery read as self<br/>(tags via group)"| TX["ml-tqa-tenant-X"]:::r
-  G6 -->|"GitHub environment approval"| CIX
-  CIX -->|"actAs"| RX
-  CIX -->|"actAs"| SX
-  RX -->|"FGR via tenant group tags"| TAG
-```
-
-| Group / identity | Can | Cannot |
-|---|---|---|
-| Platform engineering | Change Terraform (PR plus review). Applied by `sa-terraform` | Read data; hold tags; apply from a laptop |
-| Operations | View all ML projects, logs, metrics; trigger runbook jobs through CI; open support cases | Read data or tags; change IAM; deploy models |
-| Security | Manage org policies, IAM deny, VPC-SC, audit sinks; read audit logs | Read data; change workloads |
-| Data stewards | Approve and grant tag access (FGR) to **tenant groups** | Change projects or pipelines |
-| Tenant data scientists | View own tenant project; query BigQuery **as themselves** within their tags; TQA Workbench; open PRs | Launch, actAs, tokenCreator, `storage.*`, anything in Prod |
-| Tenant approvers | Approve PRs and Prod releases in GitHub | Same limits as data scientists in GCP |
-| `sa-ci-<tenant>` | Create pipeline jobs and deploys in its own tenant project; actAs its own runtime and serve SAs | Anything in other tenants; read data |
-| `sa-run-<tenant>` | Read its tenant's tags; write own bucket and results; register models in its own project | Other tenants' buckets; other projects' Vertex AI |
-| Break-glass | Time-boxed, two-person, alerts to Security | Standing access |
-
-**Group membership is the only grant path to people.** Joiners, movers and leavers change AD group membership, never GCP IAM.
-
-### 7.1 Active Directory groups as the source of truth
-
-```mermaid
-flowchart LR
-  classDef ad fill:#f3e9ff,stroke:#7a3fc7,color:#3a1566
-  classDef g fill:#e8f1ff,stroke:#2b5fc7,color:#0b2a66
-  classDef sa fill:#fff4e0,stroke:#c77a00,color:#5a3600
-  classDef r fill:#eaf7ee,stroke:#2e8b57,color:#12452a
-  classDef x fill:#ffe9e9,stroke:#d12f2f,color:#6b1111
-
-  REQ["Access request tool<br/>(IGA: approval by manager<br/>+ data steward / tenant owner)"]:::ad
-  AD["Active Directory<br/>GCP-* groups and members"]:::ad
-  SYNC["GCDS or Entra ID provisioning<br/>one-way sync, scheduled"]:::ad
-  CI["Cloud Identity groups<br/>same names, read-only in GCP"]:::g
-  TF["Terraform (infra repo)<br/>binds groups to roles and tags"]:::sa
-  IAM["GCP IAM: projects, datasets,<br/>policy tags, buckets"]:::r
-  SAS["Tenant SAs<br/>sa-ci / sa-run / sa-serve"]:::sa
-  GCPADM["GCP admins"]:::x
-
-  REQ -->|"add / remove member"| AD
-  AD --> SYNC
-  SYNC --> CI
-  TF -->|"group → role binding (once)"| IAM
-  CI -.->|"membership decides who"| IAM
-  TF -->|"direct grants, steward-approved PR"| SAS
-  SAS --> IAM
-  GCPADM -.->|"cannot edit synced groups<br/>(sync overwrites; admin role not granted)"| CI
-
-  linkStyle 7 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
-```
-
-**How AD groups reach GCP**
-| Option | How | Fit |
-|---|---|---|
-| **A. Sync (recommended)** | Google Cloud Directory Sync from on-prem AD, or Microsoft Entra ID provisioning, creates the same groups in Cloud Identity | Works with every product used here: IAM, policy tags, Vertex AI, Workbench, console |
-| B. Workforce Identity Federation | No sync; IAM binds `principalSet://iam.googleapis.com/locations/global/workforcePools/<pool>/group/<id>` | Some products and console features do not support workforce identities. **Verify** BigQuery policy tags, Vertex AI and Workbench support before choosing |
-
-**Two kinds of group, two owners**
-| AD group | Example | Bound in GCP to | Membership approved by |
-|---|---|---|---|
-| Data access (per domain and sensitivity) | `GCP-DATA-CLIENT-PII-READ`, `GCP-DATA-DEPOSITS-PII-READ`, `GCP-DATA-PAYMENTS-PII-READ` | `categoryFineGrainedReader` on that policy tag, `dataViewer` on the domain datasets | **Data steward** of the domain |
-| Tenant role | `GCP-ML-TQA-RETAIL-DS`, `GCP-ML-TQA-RETAIL-APPROVERS` | `aiplatform.viewer`, `logging.viewer`, `bigquery.jobUser`, `res` dataset read, Workbench, in `ml-tqa-retail` | **Tenant owner** (team lead) |
-| Platform duty | `GCP-MLP-PLATFORM-ENG`, `GCP-MLP-OPS`, `GCP-MLP-SECURITY` | Roles in section 7 | Platform / Security leads |
-| Break-glass | `GCP-MLP-BREAKGLASS` | Elevated, time-boxed (Privileged Access Manager) | Two approvers; alert to Security |
-
-Why separate data groups from tenant groups: an auditor's question "who can read client PII?" is answered by **one** group, and the data steward approves data access without owning the ML projects.
-
-**Rules**
-1. **People get GCP access only through AD groups.** Org policy `iam.allowedPolicyMemberDomains` = corporate customer ID. A CI check on the infra repo rejects any `user:` binding.
-2. **Service accounts are not AD members.** Tenant SAs get their tags by **direct grant in Terraform**, through a PR approved by the data steward. Removing a person from an AD group never affects a pipeline (section 7: no cascade between people and SAs).
-3. **Tenant integrity check (daily job):** every member of `GCP-ML-<env>-<tenant>-DS` must be in **all** the tenant's data groups. Anyone who is not is reported, because the tenant project would show them derived data they are not entitled to (section 3 rule).
-4. **No GCP-side editing of synced groups.** Nobody holds Groups Admin in Cloud Identity except the sync account. Changes happen in AD, with an audit trail in the access request tool.
-5. **Prod groups have no data roles.** Prod groups exist only for break-glass and read-only monitoring.
-6. **Nested groups:** avoid them for data groups, so one membership equals one approval. If used, the sync must flatten them, and the integrity check covers them.
-
-**Timing (revocation)**
-| Event | Takes effect in GCP |
-|---|---|
-| Leaver disabled in AD | Next sync suspends the Cloud Identity user, so sign-in is blocked. Run leavers on a short sync interval or an event-driven push |
-| Removed from a group | Sync interval + IAM propagation. We measured **several minutes** of propagation in the sandbox |
-| Urgent revoke | Suspend the user in Cloud Identity directly (break-glass runbook), then fix AD |
-
-**Sandbox note:** the sandbox account cannot create AD or Cloud Identity groups. Policy tags there are granted to individual principals. The group bindings above are a like-for-like swap (`serviceAccount:` or `user:` member → `group:` member) and should be tested by the colleague with real groups (test G1–G4 below).
-
-| ID | Test | Expected |
-|---|---|---|
-| G1 | Add a user to `GCP-DATA-DEPOSITS-PII-READ` in AD | After sync, the user reads the deposits PII column |
-| G2 | Remove the user | After sync + propagation, denied; measure the time |
-| G3 | Remove a data scientist from the tenant group while their tenant pipeline runs | Pipeline still succeeds (SA grants are separate) |
-| G4 | User in the tenant group but missing one of the tenant's data groups | Daily integrity check reports them |
-
----
-
-## 8. Data access controls
+## 7. Data controls
 
 ```mermaid
 flowchart LR
   classDef d fill:#eaf7ee,stroke:#2e8b57,color:#12452a
-  classDef p fill:#e8f1ff,stroke:#2b5fc7,color:#0b2a66
   classDef x fill:#ffe9e9,stroke:#d12f2f,color:#6b1111
-
-  SRC["edw.dom_client.profile<br/>column tenure tagged client PII"]:::d
-  FEAT["edw.feat_tenant_a.uc1_features<br/>created WITH tags, then INSERT SELECT"]:::d
-  CTAS["CTAS copy<br/>tags lost"]:::x
-  MET["Experiment metric<br/>mean_tenure"]:::x
-  MOD["Model version<br/>label data_tags=client,deposits,payments"]:::d
-
-  SRC -->|"sa-feat-tenant-a, FGR client"| FEAT
-  SRC -.->|"forbidden by CI lint"| CTAS
-  FEAT -->|"sa-run-tenant-a"| MOD
-  FEAT -.->|"aggregate of a tagged column<br/>visible to every viewer of the project"| MET
-
-  linkStyle 1,3 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
+  classDef grp fill:#fffbd6,stroke:#b59f00,color:#4a4000
+  G["Data group<br/>(membership = access)"]:::grp
+  SRC["Source table<br/>tagged column"]:::d
+  FEAT["feat_T / res_T<br/>created WITH the tag"]:::d
+  CTAS["CTAS / export<br/>tag lost"]:::x
+  MET["Metric of a tagged column"]:::x
+  G -->|"FGR + dataViewer"| SRC
+  G -->|"same tag: removal covers it (R3)"| FEAT
+  SRC -->|"INSERT SELECT"| FEAT
+  SRC -.->|"blocked by CI (R4)"| CTAS
+  FEAT -.->|"blocked by metric allow-list (EX5)"| MET
+  linkStyle 3,4 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
 ```
 
-Rules:
-1. **Column access needs all three:** `bigquery.jobUser` (project), `bigquery.dataViewer` (dataset), `categoryFineGrainedReader` (tag). Tags are granted to **groups**.
-2. **Feature tables are created with tags** by Terraform and filled with `INSERT … SELECT`. CTAS on tagged sources is blocked by a CI lint (FS1, FS2).
-3. **Derived data inherits tags.** Each model version carries a `data_tags` label. Promotion is allowed only if the owning tenant group holds every tag (MR7).
-4. **Experiments log metrics only** (accuracy, AUC, loss). No aggregates of tagged columns. CI checks metric names against an allow-list (EX5).
-5. **Data Access audit logs** are on for BigQuery, Storage and Vertex AI and exported to `sec-logging` (FS10, MR8).
-6. **CMEK** with keys in `ops-<env>`, per tenant key ring. Org policy `gcp.restrictNonCmekServices` for BigQuery, Storage and Vertex AI.
-7. Optional: **data masking** policies on tags (hash or nullify) so a tenant can join on a masked key without seeing the raw value.
+1. A tagged column needs `jobUser` + `dataViewer` + FGR. The data group carries the last two (R7, R8).
+2. Output tables are created with the source tags and filled with `INSERT … SELECT`. No CTAS from tagged sources (FS2, R4).
+3. A model's `data_tags` label lists its source tags; promotion only if the tenant's `-SVC` groups hold all of them (MR7).
+4. Experiments log allow-listed model metrics only (EX5).
+5. Data Access audit logs on for BigQuery, Storage, Vertex AI → `sec-logging`. CMEK per tenant.
 
 ---
 
-## 9. End-to-end flow (TQA to Prod)
+## 8. End-to-end flow
 
 ```mermaid
 sequenceDiagram
   autonumber
-  actor DS as Data scientist (tenant A)
-  participant WB as TQA Workbench (no internet)
-  participant GH as GitHub (PR, Actions, WIF)
-  participant CI as sa-ci-tenant-a
-  participant RUN as sa-run-tenant-a
-  participant TQA as ml-tqa-tenant-a (Vertex AI)
-  participant EDW as edw-tqa (BigQuery + tags)
-  participant PRO as sa-promote
-  participant PRD as ml-prod-tenant-a
-
-  DS->>WB: sign in as self (corp device, access level)
-  WB->>EDW: query as the person (own tags)
-  DS->>GH: push branch through the approved private Git path, open PR
-  GH->>GH: review + CI checks (lineage, CTAS lint, metric allow-list, image digest)
-  GH->>CI: WIF token (repo + branch + environment bound)
-  CI->>TQA: create PipelineJob, serviceAccount = sa-run-tenant-a
-  TQA->>RUN: run as sa-run-tenant-a
-  RUN->>EDW: read features (tags enforced)
-  RUN->>TQA: log experiment metrics, register model (data_tags label)
-  DS->>TQA: view runs, metrics, models (viewer only)
-  GH->>GH: release approval by tenant approvers (+ data steward if tags change)
-  GH->>PRO: WIF token, protected environment
-  PRO->>PRD: pull approved model + image by digest from the TQA release repo (R3, runs inside Prod)
-  Note over PRD: Prod pipelines and endpoints run as prod SAs.<br/>No human access. Audit logs only.
+  actor DS as Data scientist (tenant T)
+  participant GRP as Groups (AD)
+  participant WB as TQA Workbench
+  participant GH as GitHub + CI
+  participant RUN as sa-run-T
+  participant TQA as ml-tqa-T
+  participant EDW as edw-tqa
+  participant PRD as ml-prod-T
+  DS->>GRP: request GCP-ML-TQA-T-DS + data groups (approved)
+  DS->>WB: sign in as self
+  WB->>EDW: query as the person (data groups)
+  DS->>GH: pull request (code only)
+  GH->>GH: review + checks (tags, no CTAS, metrics, digest)
+  GH->>TQA: sa-ci-T launches pipeline as sa-run-T
+  RUN->>EDW: read via -SVC groups, write tagged feat_T / res_T
+  RUN->>TQA: experiments, model version (data_tags)
+  DS->>TQA: view (tenant group)
+  GH->>PRD: approved release pulled by sa-promote; prod runs as sa-prod-run-T
+  GRP-->>DS: leaver: removed from groups → access ends after sync
 ```
+
+---
+
+## 9. Separation of duties
+
+| Team (group) | Does | Cannot |
+|---|---|---|
+| Platform engineering (`GCP-MLP-PLATFORM-ENG`) | Terraform for **resources** (projects, network, SAs, buckets, tables with tags) through CI | Set any IAM (the platform Terraform SA is **denied `setIamPolicy`**); read data |
+| Security / IAM (`GCP-MLP-SECURITY`) | Org policies, deny policies, VPC-SC, **binding groups once**, wiring per tenant, audit | Read data; add members to data groups |
+| Operations (`GCP-MLP-OPS`) | Monitor, logs, restart through runbook CI, support | Read data; change IAM; deploy |
+| Data stewards | Approve data-group membership (people and `-SVC`) | Change IAM bindings or resources |
+| Tenant owner | Approve tenant-group membership | Same as data scientists in GCP |
+| Data scientists | View own tenant; query as self within their data groups; PRs | Launch, actAs, tokenCreator, `storage.*`, anything in prod |
+| Break-glass | Time-boxed elevation via PAM, two approvers | Standing access |
 
 ---
 
 ## 10. Exfiltration paths and controls
 
-| # | Path | Control | Layer | Sandbox evidence |
-|---|---|---|---|---|
-| X1 | Query tagged column without entitlement | Policy tags | BigQuery | **Tested**: FS3 15/15, FS4x denied, T1 |
-| X2 | View over a tagged column | Tags still apply | BigQuery | **Tested**: FS8 |
-| X3 | CTAS copy drops tags | CI lint; write only to pre-tagged tables | CI | **Tested**: FS2 (tags lost) |
-| X4 | Read another tenant's bucket | Bucket IAM + separate projects | IAM | **Tested**: EX6, MR6, B1–B9 |
-| X5 | Mint a token or actAs a runtime SA | No tokenCreator/actAs for people; IAM deny | IAM | **Tested**: T2, tokencreator |
-| X6 | See another tenant's experiments, models, endpoints | Separate tenant projects | Project | **Tested (risk)**: EX4, MR3, EP10 visible |
-| X7 | Derived metric leak | Separate projects + metric allow-list | Project/CI | **Tested (risk)**: EX5 leak |
-| X8 | Confused deputy via Vertex AI service agent | Separate projects; CI check on artifact URI | Project/CI | **Tested (risk)**: MR5 registered |
-| X9 | Call another tenant's endpoint | Invoker role per tenant project; private PSC endpoint | Project/Network | **Tested (risk)**: EP5 |
-| X10 | Copy data to a project or bucket outside the company | **VPC-SC, no egress** | Perimeter | Design; dry-run test V1–V4 |
-| X11 | Download to the internet from a VM or notebook | No NAT, no external IP, egress deny | Network | Design; tests NB-N1..N5 |
-| X12 | Use stolen credentials from outside | VPC-SC access levels; no SA keys | Perimeter/Org | Design; test V5 |
-| X13 | Download from the console (CSV, notebook file) | Access level on a managed device; Workbench download disabled; DLP and endpoint controls | Device | Design |
-| X14 | Public endpoint or public bucket | `storage.publicAccessPrevention`; CI forbids public endpoints | Org/CI | Bucket policy applied in sandbox |
-| X15 | Malicious package | Artifact Registry remote repo + scanning; digests | Supply chain | Design |
-| X16 | Model memorises PII and returns it | Endpoint only on the corporate network; output review in the release gate | Process | Design |
+| # | Path | Control | Evidence |
+|---|---|---|---|
+| X1 | Query without entitlement | Data groups on tags | FS3, R1, R8 |
+| X2 | Keep access after leaving | Removal from groups | R1–R3, R8, R9 |
+| X3 | Untagged copy | CI block + daily scan | FS2, R4 |
+| X4 | Re-read earlier results / open sessions | Short window; disable account for urgent cases | R5a, R6 |
+| X5 | Another tenant's bucket | Bucket wiring + tenant projects | EX6, MR6 |
+| X6 | actAs / tokenCreator bypass | Never for people; IAM deny | T2, tokencreator |
+| X7 | See other tenants' runs, models | Tenant projects | EX4, MR3, EP10 |
+| X8 | Derived metric leak | Tenant projects + metric allow-list | EX5 |
+| X9 | Confused deputy | Tenant projects | MR5 |
+| X10 | Call another tenant's endpoint | `-INVOKERS` per tenant project | EP5 |
+| X11 | Copy outside the company | VPC-SC, no egress | V1–V4 |
+| X12 | Internet download / upload | No NAT, no external IP | NB-N1–N5 |
+| X13 | Stolen credentials from outside | VPC-SC access levels, no SA keys | V5 |
+| X14 | Terraform or an admin grants access quietly | Deny `setIamPolicy` for platform SA; daily drift check for non-group bindings | G6, A4 |
 
 ---
 
-## 11. Guardrails as code
+## 11. Operations: what the cloud team sets up
 
-**Org policies (ML Platform folder).** Verify exact constraint names in the corporate org before applying.
-| Constraint | Value |
-|---|---|
-| `iam.disableServiceAccountKeyCreation`, `iam.disableServiceAccountKeyUpload` | enforced |
-| `iam.allowedPolicyMemberDomains` | corporate customer ID only |
-| `iam.automaticIamGrantsForDefaultServiceAccounts` | enforced (no Editor on the default SAs) |
-| `iam.workloadIdentityPoolProviders` | only `token.actions.githubusercontent.com` |
-| `compute.vmExternalIpAccess` | deny all |
-| `compute.skipDefaultNetworkCreation` | enforced |
-| `compute.requireOsLogin`, `compute.disableSerialPortAccess` | enforced |
-| `compute.restrictSharedVpcHostProjects` | `net-host-<env>` only |
-| `storage.uniformBucketLevelAccess`, `storage.publicAccessPrevention` | enforced |
-| `gcp.resourceLocations` | approved regions only (Canada regions for a Canadian bank; check Vertex AI feature availability per region) |
-| `gcp.restrictNonCmekServices` | bigquery, storage, aiplatform |
-| `ainotebooks.disableRootAccess`, `ainotebooks.disableFileDownloads`, `ainotebooks.restrictPublicIp` | enforced (TQA); Workbench API disabled in Prod |
-| `gcp.restrictServiceUsage` | allow-list of APIs |
+Simple by design: **once** for the platform, **one short runbook** per tenant, **nothing in GCP** for people.
 
-**IAM deny policies (folder):** deny `iam.serviceAccounts.getAccessToken`, `actAs`, `signBlob`/`signJwt`, `storage.objects.get/list` on `ml-*` buckets, and `aiplatform.*.create` to **all human principals** (`principalSet://goog/cloudIdentityCustomerId/...`) except break-glass. A draft is in `infra/folder-policies/` (permission names to verify).
+```mermaid
+flowchart TB
+  classDef once fill:#e8f1ff,stroke:#2b5fc7,color:#0b2a66
+  classDef ten fill:#fff4e0,stroke:#c77a00,color:#5a3600
+  classDef day fill:#eaf7ee,stroke:#2e8b57,color:#12452a
+  A["ONCE: platform setup<br/>folders, org policies, deny policies,<br/>perimeters, network, logging, sync"]:::once
+  B["PER TENANT (about 1 day):<br/>1 platform builds resources<br/>2 IAM binds groups + wiring<br/>3 steward adds -SVC members"]:::ten
+  C["EVERY DAY: zero GCP work<br/>joiners, movers, leavers = AD membership"]:::day
+  D["RECURRING: access reviews,<br/>drift and integrity checks, alerts"]:::day
+  A --> B --> C --> D
+```
 
-**CI checks (required on every tenant PR)**
-1. No `CREATE TABLE … AS SELECT` from tagged sources.
-2. Output tables exist in Terraform with tags; lineage of each output column covers its source tags.
-3. Logged metrics on the allow-list.
-4. Images by digest from `ops-<env>`; no `packages_to_install`.
-5. `serviceAccount` equals the tenant runtime SA; artifact URIs are in the tenant's own bucket (MR5).
-6. Endpoints are private (PSC); no public endpoint flag.
-7. Model `data_tags` ⊆ the tenant group's tags before promotion (MR7).
-
-**Project factory (Terraform module), per tenant:** project in the right folder → attach to Shared VPC → add to the perimeter → enable the API allow-list → SAs (`ci`, `run`, `serve`) → buckets (CMEK, UBLA, PAP) → `res` dataset → tenant groups and IAM → WIF binding to the tenant repo and environments → budget and alerts. One PR creates a tenant. Leaving is the same PR in reverse.
-
----
-
-## 12. Verification plan
-
-**Already proven in the sandbox (single perimeter-less TQA, 2 projects):** policy tags per person and per SA, tag-preserving feature tables, cross-project Feature Groups, pipelines launched only by a CI identity, view-only people, bucket isolation, token and actAs bypass, and the project-wide risks that drive D1. Results: `docs/end_to_end/test-results.md`, `docs/policy-report.md`.
-
-| Component | Passed | Real findings (FAIL = control did not hold in one shared project) |
+### 11.1 One-time platform setup (checklist)
+| # | Step | Owner |
 |---|---|---|
-| Feature Store | 15/15 | none; CTAS drops tags (FS2, expected) |
-| Experiments | 9/9 | EX4 visible project-wide; **EX5 derived-metric leak** (recorded as expected risk) |
-| Model Registry | 14/15 | **MR5 confused deputy**: ds2's SA registered a model from ds1's bucket |
-| Model Endpoints | 9/10 | **EP5**: an invoker of one endpoint can call every endpoint in the project |
+| 1 | Folders `ML Platform` / `TQA` / `Prod` | Cloud team |
+| 2 | Org policies on `ML Platform` (list in section 12, Guardrails) | Security |
+| 3 | IAM deny policies: no `actAs` / `getAccessToken` / `storage.*` for people; no `setIamPolicy` for the platform Terraform SA | Security |
+| 4 | Shared VPC per env, subnets, firewall, private DNS for `restricted.googleapis.com`, Interconnect/VPN | Network |
+| 5 | `ops-<env>`: Artifact Registry remote repos, KMS, CI identities | Platform |
+| 6 | `edw-<env>`: taxonomies and policy tags; **bind data groups once per tag** | Data engineering (tags), Security (bindings) |
+| 7 | AD groups created: data groups per tag (people and `-SVC`), duty groups; sync to Cloud Identity at 15–60 min | Identity team |
+| 8 | VPC-SC: two perimeters in dry-run → enforce after review | Security |
+| 9 | `sec-logging`: org sink, Data Access logs, alerts | Security |
+| 10 | GitHub: WIF pool, repo template with required checks | Platform |
 
-All four components were run twice (2026-12-04) with identical results. These findings are why D1 puts each tenant in its own project.
+### 11.2 Per-tenant runbook
+| Step | What | Owner | Tool |
+|---|---|---|---|
+| 1 | Request: tenant name, owner, data groups needed | Tenant owner | Ticket |
+| 2 | Approve data scope | Data stewards | Access request tool |
+| 3 | Build `ml-tqa-T` (and later `ml-prod-T`): project, Shared VPC attach, perimeter, APIs, SAs, buckets, `feat_T`, `res_T` with tags | Platform | Terraform (no IAM) |
+| 4 | Create AD groups `GCP-ML-<ENV>-T-DS`, `-INVOKERS`, `-APPROVERS`; bind them once; wiring (WIF, actAs, own-resource writes); remove the creator's automatic Owner | Security / IAM | Their tool |
+| 5 | Add `sa-run-T` to the needed `-SVC` data groups | Data steward | Access request tool |
+| 6 | Smoke test: pipeline runs, a non-member is denied | Platform | CI |
 
-**Still to prove (needs an org admin or the colleague, VPC-SC is not available to the sandbox account):**
+**People (joiner / mover / leaver):** request or remove AD groups in the access request tool. **No GCP change, no ticket to the cloud team.**
+
+### 11.3 Recurring operations
+| Cadence | Task | Owner |
+|---|---|---|
+| Daily | Drift check: any IAM binding to an individual (`user:` / non-wiring `serviceAccount:`) → alert | Automated (A4) |
+| Daily | Tenant integrity: every `-DS` member holds all the tenant's data groups | Automated (A4) |
+| Daily | Untagged columns in `feat_*` / `res_*` → alert | Automated (A4) |
+| Quarterly | Access recertification of all `GCP-*` groups | Group owners |
+| On alert | Revocation-sensitive leaver: suspend account / disable SA | Security (runbook) |
+| On change | Perimeter dry-run violations reviewed before any rule change | Security |
+
+---
+
+## 12. Automation: what to automate and how secure it is
+
+Principle: **automation builds and checks; it does not grant.** The only things that change access are group memberships, approved by people in the access request tool.
+
+| ID | Automation | Identity and rights | Why it is safe | Residual risk / control |
+|---|---|---|---|---|
+| A1 | **Resource build** (Terraform per tenant) | `sa-tf-platform`, run only from CI on `main` after review; WIF, no keys; create resources in the ML folder | **Denied every `setIamPolicy`, `actAs`, `getAccessToken`, data read** (IAM deny) | A wrong resource; caught by review and A4 |
+| A2 | **Group binding and wiring** (optional; small scale can stay manual) | Separate repo **owned by Security**, separate SA `sa-iam-wiring` with `setIamPolicy` on the ML folder only; two-person review | Only binds **groups**, never individuals (CI lint rejects `user:` and unknown `serviceAccount:` members); every change reviewed and logged | Compromise of that SA; protect with branch protection, WIF on a protected environment, alert on every `SetIamPolicy` |
+| A3 | **Membership** | Access request tool (IGA) → AD → sync | Approvals, expiry dates, recertification are built in | Sync failure delays removal; alert if sync is late; suspend account for urgent cases |
+| A4 | **Daily checks** (drift, tenant integrity, untagged columns, perimeter violations) | `sa-auditor`: read-only (`iam.securityReviewer`, `bigquery.metadataViewer`, Cloud Asset Inventory viewer). No data | Read-only; cannot change anything | Missed finding; tests G4, G6 |
+| A5 | **Urgent revocation** | Break-glass runbook: suspend user, disable SA | Two approvers, alerted | Misuse; audited |
+| A6 | **Tenant CI checks** (CTAS, tags, metrics, digest, SA, private endpoints) | GitHub required checks | Blocks merge | Bypass by admin; branch protection with no admin bypass |
+
+```mermaid
+flowchart LR
+  classDef ok fill:#eaf7ee,stroke:#2e8b57,color:#12452a
+  classDef sec fill:#fff4e0,stroke:#c77a00,color:#5a3600
+  classDef x fill:#ffe9e9,stroke:#d12f2f,color:#6b1111
+  A1["A1 sa-tf-platform<br/>builds resources"]:::ok
+  A2["A2 sa-iam-wiring<br/>(Security repo, 2-person)"]:::sec
+  A3["A3 access request tool → AD"]:::ok
+  A4["A4 sa-auditor<br/>read-only checks"]:::ok
+  IAM["IAM policies"]:::sec
+  MEM["Group membership"]:::ok
+  A1 -.->|"denied setIamPolicy"| IAM
+  A2 -->|"group bindings only"| IAM
+  A3 -->|"approved add / remove"| MEM
+  A4 -->|"reads, alerts"| IAM
+  linkStyle 0 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
+```
+
+### Guardrails
+**Org policies** (verify names in the corporate org): `iam.disableServiceAccountKeyCreation`, `iam.disableServiceAccountKeyUpload`, `iam.allowedPolicyMemberDomains` (corporate customer ID), `iam.automaticIamGrantsForDefaultServiceAccounts`, `iam.workloadIdentityPoolProviders` (GitHub only), `compute.vmExternalIpAccess` (deny), `compute.skipDefaultNetworkCreation`, `compute.requireOsLogin`, `compute.restrictSharedVpcHostProjects`, `storage.uniformBucketLevelAccess`, `storage.publicAccessPrevention`, `gcp.resourceLocations` (approved, e.g. Canada regions), `gcp.restrictNonCmekServices`, `ainotebooks.disableRootAccess`, `ainotebooks.disableFileDownloads`, `ainotebooks.restrictPublicIp`, `gcp.restrictServiceUsage`.
+
+**IAM deny (ML Platform folder):** people → `actAs`, `getAccessToken`, `signBlob`/`signJwt`, `storage.objects.*` on `ml-*` buckets, `aiplatform.*.create`. Platform Terraform SA → every `setIamPolicy`, `actAs`, `getAccessToken`, BigQuery data read. Exception: break-glass. Draft: `infra/folder-policies/`.
+
+---
+
+## 13. Verification plan
+
+**Proven in the sandbox:** tag access per member (FS3), derived tagged tables (FS1, R3), revocation timing (R1, R2, R8, R9, R10), revocation gaps (R4, R5a, R6), pipelines launched only by CI identity, view-only people, bucket isolation, actAs/tokenCreator bypass, and the project-wide risks behind D3 (EX4, EX5, MR3, MR5, EP5).
+
+**Component results:** Feature Store 15/15, Experiments 9/9, Model Registry 14/15 (MR5), Endpoints 9/10 (EP5). Revocation: `docs/end_to_end/test-results.md`.
+
+**Still to prove with the corporate org (sandbox cannot create AD groups or perimeters):**
 | ID | Test | Expected |
 |---|---|---|
-| V1 | From inside PERIM-TQA, `bq cp` or `CREATE TABLE` into a project outside the perimeter | Blocked; dry-run log shows a violation |
-| V2 | `gsutil cp` from a tenant bucket to an outside bucket | Blocked |
-| V3 | Vertex AI job writing to a bucket outside the perimeter | Blocked |
-| V4 | Tenant project → Prod project read (no bridge) | Blocked |
-| V5 | Valid user token used from a non-corporate IP or device | Blocked by access level |
-| V6 | GitHub Actions launches a pipeline through ingress R1 | Allowed; any other method by that identity is blocked |
-| V7 | Same GitHub identity reads BigQuery data | Blocked (not in the R1 method list) |
-| V8 | VM in the tenant subnet: `curl https://pypi.org`, and `curl https://storage.googleapis.com` to an outside bucket | Both fail (no route; restricted VIP plus perimeter) |
-| V9 | `private.googleapis.com` not resolvable or not routed | True |
-| V10 | Promotion: `sa-promote` (inside Prod) reads the TQA release repo; any other identity or TQA project from Prod, or any TQA write into Prod | Release read allowed; everything else blocked |
-| V11 | Tenant A's CI SA launches in tenant B's project | Denied |
-| V12 | Re-run MR5 across two tenant projects | Denied (deputy risk removed) |
-| V13 | Re-run EX5, EP5, MR3 across two tenant projects | Not visible, not callable |
+| G1 | Add a person to `GCP-DATA-DEPOSITS-PII-READ` in AD | After sync, column readable |
+| G2 | Remove them | After sync + ≤ 2 min, denied; record total time |
+| G3 | Add / remove `sa-run-T` in the `-SVC` group (chosen SA mechanism) | Pipeline reads, then fails |
+| G4 | Tenant member missing a data group | A4 reports it |
+| G5 | Person removed while a pipeline runs | Pipeline unaffected (SA has its own membership) |
+| G6 | Platform Terraform SA tries to grant any role | Denied |
+| V1–V4 | Copy data to a project outside the perimeter (BigQuery, Storage, Vertex AI); TQA → Prod | Blocked |
+| V5 | Valid token from a non-corporate device or IP | Blocked |
+| V6–V7 | GitHub identity launches (allowed) and reads BigQuery data (blocked) | As stated |
+| V8–V9 | VM reaches internet or `private.googleapis.com` | No |
+| V10 | Promotion pull allowed; any other cross-perimeter call blocked | As stated |
+| V11–V13 | Cross-tenant launch, MR5, EX5, EP5 between two tenant projects | Denied / not visible |
 
 ---
 
-## 13. What we ask Security to approve
-
-1. Option C tenancy (platform + per-tenant projects) and the "tenant = same data entitlement" rule.
-2. Two enforced perimeters (TQA, Prod) with **no egress rules**, and the ingress rules R1–R5.
-3. Network baseline: no internet path, `restricted.googleapis.com` only, private PSC endpoints.
-4. The group model and separation of duties in section 7: AD groups synced to Cloud Identity as the only path for people, data-access groups owned by data stewards, and break-glass.
-5. Org policies, IAM deny policies and the CI checks as mandatory guardrails.
-6. The single cross-perimeter rule R3 (read-only release pull into Prod).
-7. Known residual risks: console screen copy on a managed device; model memorisation; GitHub-hosted runners outside the perimeter until self-hosted runners exist.
+## 14. What we ask Security to approve
+1. **Access = group membership, removal = revocation**, with the measured timing and the listed gaps and controls.
+2. Tenancy: platform + one project per tenant (tenant = same data entitlement).
+3. Two enforced perimeters with no egress, rules R1–R5.
+4. Network baseline: no internet path, restricted Google APIs, private endpoints.
+5. Separation of duties and the automation model: **automation builds and checks; only approved membership grants**.
+6. Org policies, deny policies, CI checks and daily checks as mandatory guardrails.
+7. Residual risks: the short window for earlier results or open sessions (R5a, R6), what people have already seen, GitHub-hosted runners outside the perimeter until self-hosted runners exist.

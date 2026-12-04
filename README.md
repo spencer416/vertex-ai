@@ -4,7 +4,7 @@ Test environment and evidence for isolating Vertex AI Pipelines per person: poli
 
 | Path | What |
 |---|---|
-| **`docs/architecture/secure-ml-platform-design.md`** | **Architecture design for the corporate platform: tenancy decision, projects, VPC-SC perimeters, network, groups and duties, exfiltration controls, guardrails, verification plan** |
+| **`docs/architecture/secure-ml-platform-design.md`** | **Architecture and operations design: access = group membership (removal = revocation, measured), tenancy, VPC-SC, network, duties, operations runbooks, automation security, verification plan** |
 | `docs/environment.md` | What is set up (start here) |
 | `docs/permissions-diagram.md` | Diagrams: who can do what, tag matrix, withheld `actAs`/`tokenCreator` |
 | `docs/permissions-diagram.txt` | Same diagrams as plain text |
@@ -18,7 +18,7 @@ Test environment and evidence for isolating Vertex AI Pipelines per person: poli
 | `infra/` | Terraform: folder, 2 projects, SAs, buckets, taxonomies, tags, grants, real-user support |
 | `infra/folder-policies/` | Draft org and deny policies (unapplied, deny permission names unverified) |
 | `data/load.sh` | Generates mock rows inside BigQuery |
-| `tests/` | `run_all.sh` (access checks), `pipeline/probe.py` (real pipeline probe), `tokencreator.sh` (bypass test) |
+| `tests/` | `run_all.sh` (access checks), `pipeline/probe.py` (real pipeline probe), `tokencreator.sh` (bypass test), `revocation/` (removal from groups = revocation: timing and gaps) |
 
 ## Use
 Identifiers (org, billing, folder, emails) are replaced by placeholders. Provide your own:

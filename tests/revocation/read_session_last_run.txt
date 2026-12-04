@@ -1,0 +1,13 @@
+control read before removal: ALLOWED 200
+I1204 17:16:35.832089  265695 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(5, generation: 1)
+I1204 17:16:38.367513  265769 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(16, generation: 1)
+I1204 17:16:59.771116  265931 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(16, generation: 1)
+I1204 17:17:45.649590  266298 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(16, generation: 1)
+I1204 17:18:06.982918  266491 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(16, generation: 1)
+  user-bob tagged column: DENIED after 89s
+I1204 17:18:10.427116  266609 ev_poll_posix.cc:588] FD from fork parent still in poll list: fd(16, generation: 1)
+FAIL revocation R6 Storage Read API session opened BEFORE removal, read AFTER removal: expected=DENIED actual=ALLOWED rows=200; ALLOWED = GAP: an open read session keeps reading (sessions last up to 6h)
+PASS revocation R6b new Storage Read API session AFTER removal: expected=DENIED actual=DENIED 
+FAIL revocation R5a results of a query run BEFORE removal, fetched by job id AFTER removal: expected=DENIED actual=ALLOWED ALLOWED = GAP: the job owner can re-read earlier results (temporary table, ~24h)
+  user-bob re-added: ALLOWED after 1s
+done

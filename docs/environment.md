@@ -1,5 +1,7 @@
 # Environment: what is set up
 
+> **Access model: group membership.** In the corporate design every person and service account gets access only as a member of a group bound once to its role or policy tag; removing the member is the revocation. This sandbox cannot create AD groups, so **direct bindings stand in for group membership** (same IAM effect, without the AD sync delay). Design: `docs/architecture/secure-ml-platform-design.md`. Diagrams: `docs/permissions-diagram.md`, `docs/end_to_end/`.
+
 Sandbox org `example.com` (`<ORG_ID>`) · folder `<sandbox>/MLOps Test` (`<MLOPS_FOLDER_ID>`) · region `us-central1` · billing `<BILLING_ACCOUNT_ID>` · mock data only.
 Everything is Terraform in `infra/` (local state on the first tester's laptop). Evidence: `docs/policy-report.md`. Your test cases: `docs/colleague-test-plan.md`.
 
@@ -29,7 +31,7 @@ Taxonomies are `FINE_GRAINED_ACCESS_CONTROL`. One taxonomy and one tag per domai
 | `admin@example.com` | human | Project Owner of both projects (created them) |
 
 ## Access state (as applied today)
-**Policy tags** (`categoryFineGrainedReader`, granted directly on the tag to the person SA and runtime SA)
+**Policy tags** (`categoryFineGrainedReader`, granted directly on the tag to the person SA and runtime SA, standing in for data-group membership)
 
 | Tag | ds1 | ds2 | ds3 |
 |---|---|---|---|

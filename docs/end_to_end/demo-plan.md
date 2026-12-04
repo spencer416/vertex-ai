@@ -1,5 +1,7 @@
 # Live demo plan: three data scientist use cases, end to end
 
+> **Access model: group membership.** In the corporate design every person and service account gets access only as a member of a group bound once to its role or policy tag; removing the member is the revocation. This sandbox cannot create AD groups, so **direct bindings stand in for group membership** (same IAM effect, without the AD sync delay). Design: `docs/architecture/secure-ml-platform-design.md`. Diagrams: `docs/permissions-diagram.md`, `docs/end_to_end/`.
+
 Goal: run real resources, not slides: **notebook, feature store, experiment, model registry, endpoint**, for three people with different tag access, and show permissions holding at every hop. Mock data only, TQA only (Prod promotion is an optional last phase).
 
 ## The three use cases

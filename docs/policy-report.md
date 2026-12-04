@@ -1,12 +1,14 @@
 # Vertex AI pipeline isolation: setup and test report
 
+> **Access model: group membership.** In the corporate design every person and service account gets access only as a member of a group bound once to its role or policy tag; removing the member is the revocation. This sandbox cannot create AD groups, so **direct bindings stand in for group membership** (same IAM effect, without the AD sync delay). Design: `docs/architecture/secure-ml-platform-design.md`. Diagrams: `docs/permissions-diagram.md`, `docs/end_to_end/`.
+
 Date: 2026-12-04 · Sandbox org `example.com` · Region `us-central1` · Mock data only
 Code: `infra/` (Terraform) · `data/load.sh` · `tests/run_all.sh` · `tests/pipeline/probe.py`
 
 ## 1. Result
 
 **ds1, ds2 and ds3 are fully separated by policy tags, `actAs` and per-user buckets. 47/47 access checks and 3/3 real Vertex AI pipeline runs matched the expected matrix.**
-Separation is done with 4 mechanisms, all without groups: direct tag grants, per-person runtime SA, `actAs` on own SA only, per-person bucket.
+Separation is done with 4 mechanisms (the sandbox uses direct grants where the corporate design uses group membership): tag grants, per-person runtime SA, `actAs` on own SA only, per-person bucket.
 
 | Run (submitter → runtime SA) | client | deposits | payments | own bucket | other buckets |
 |---|---|---|---|---|---|
@@ -77,7 +79,7 @@ Conclusion: `tokenCreator` or `actAs` on a runtime SA equals full access to ever
 | **High** | Run **metadata is visible across users.** bob (only `aiplatform.user`) listed and could open alice's and alan's runs (parameters, graph) | No data leak, but run names, parameters and logs are shared inside one project | Never put sensitive values in parameters or logs. For hard isolation use one runtime project per person or team |
 | **High** | Default Compute SA holds **`roles/editor`** on the project | Any workload that can act as it reads all buckets in the project. Blocked today only because nobody has `actAs` on it | Org policy `iam.automaticIamGrantsForDefaultServiceAccounts`, or strip Editor. **Not testable here (no org-policy rights)** |
 | **Medium** | **Project Owner bypasses all bucket isolation** (admin read `pl-ds2`) | Owners and folder admins can read every person's results. `other-folder-admin@` is folder admin on the parent folder and could grant himself access | Deny policies (not testable here), keep Owner off prod, break-glass only |
-| Medium | Tag grants are direct and per-principal | Drift and audit effort grow with people and tags | Automate from the access-request system, or use a group per tag |
+| Medium | Tag grants are direct and per-principal (sandbox only) | Drift and audit effort grow with people and tags | **Adopted:** groups per tag (people and `-SVC`), bound once; access = membership; removal = revocation (tests R0–R10) |
 | Low | SDK warns that the submitter cannot `storage.buckets.get` the pipeline root | Cosmetic, the run still works | Ignore, or add a custom role with `storage.buckets.get` |
 | **High** | Anyone holding `tokenCreator` or `actAs` on a runtime SA, or basic Owner/Editor, bypasses all separation (section 3b) | Full access to that SA | No human holds these. Deny policies as backstop |
 | Medium | IAM revocation takes several minutes to take effect | Leaver access lingers | Plan for it, record the time, remove tag grants first |
@@ -93,7 +95,7 @@ Conclusion: `tokenCreator` or `actAs` on a runtime SA equals full access to ever
 ## 6. Corporate migration checklist
 
 1. Create one taxonomy per domain with `FINE_GRAINED_ACCESS_CONTROL`, and attach tags to columns in table schemas (not in DDL).
-2. Grant `categoryFineGrainedReader` on tags to the runtime identities (SA or group), per the access matrix.
+2. Bind `categoryFineGrainedReader` on each tag **once** to its data groups (`GCP-DATA-<DOMAIN>-PII-READ` and `-SVC`). Access is then managed only by group membership.
 3. Create one runtime SA per person (or per pipeline), with `serviceAccountUser` only for its owner.
 4. Create one bucket per person with an object role for that runtime SA only.
 5. Give people `aiplatform.user` only if they launch directly. Otherwise launch from CI and give people `aiplatform.viewer` only.

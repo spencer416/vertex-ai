@@ -1,45 +1,23 @@
 MODEL REGISTRY: PERMISSIONS, TQA and PROD (plain text)
---> granted     -x-> deliberately NOT granted
-
-WHAT IT IS
-  Versioned Vertex AI Model. Artifact in the owner's bucket pl-dsN.
-  Label data_tags=client,deposits = policy tags of the training data (a model is derived data).
-  Promotion TQA -> Prod is PULLED by a release job after approval. TQA never writes to Prod.
+ACCESS = GROUP MEMBERSHIP. [GR] = group, bound once. --> granted   -x-> not granted
+Models are visible to every aiplatform.viewer of the project (MR3): visibility = tenant group.
+A model is derived data: label data_tags lists its source tags; promotion only if the tenant's
+-SVC data groups hold all of them (MR7). Separate tenant projects remove the cross-tenant
+artifact risk (MR5: service agent reads another tenant's bucket).
 
 TQA
-  GitHub Actions (WIF) --> workloadIdentityUser                   --> sa-dsN
-  sa-dsN
-      --> aiplatform.user (upload new versions)                   --> Model Registry
-      --> storage.objectAdmin                                     --> bucket pl-dsN (own)
-  Vertex AI service agent
-      --> storage.objectViewer (verify, per bucket)               --> artifact at deploy
-  Real user dsN (view only)
-      --> aiplatform.viewer                                       --> sees ALL models
-      -x-> upload / update / delete models, change aliases
-      -x-> any storage.*
+  Person (tenant T) --member--> [GR] GCP-ML-TQA-T-DS --> aiplatform.viewer --> model registry
+                    -x-> upload, delete, alias change;  -x-> storage.* on artifacts
+  sa-run-T --wiring--> upload model versions; objectAdmin own bucket
+  sa-ci-T  --wiring--> set aliases after approval
 
-PROMOTION AND PROD (no humans)
-  [approved release manifest: data owner + model risk + change management]
-        v
-  sa-promote (release job in the CI project)
-      --> read only                                               --> TQA registry, approved version
-      --> objectViewer (condition: models/ prefix)                --> TQA artifact bucket
-      --> upload version                                          --> Prod registry
-      --> objectAdmin (write once)                                --> Prod model bucket
-  sa-prod-run
-      --> aiplatform.user (use model), objectViewer               --> Prod registry, bucket
-  TQA identities (sa-dsN, users)   -x-> any prod role
-  Any person                       -x-> any role on the prod registry or bucket
+PROD (no humans)
+  approved release (-SVC groups hold all data_tags) --> sa-promote (inside prod)
+       --wiring--> read TQA release repo, write prod registry
+  any person -x-> no prod group
 
-KNOWN TENSION
-  aiplatform.user bundles upload AND alias update, so sa-dsN can also move aliases in TQA.
-  Test a custom role: job creation + upload, no alias update (MR4).
+REMOVE A MEMBER
+  from GCP-ML-TQA-T-DS           tenant models hidden
+  sa-run-T from a -SVC group     new training fails; promotion check fails
 
-TESTS
-  MR1 upload version with data_tags                     MR5 sa-ds2 registers ds1's artifact URI
-  MR2 user upload / update / delete: denied                 (confused deputy via service agent?)
-  MR3 ds2 lists ds1's models: visible                   MR6 user reads artifact URI: denied
-  MR4 alias move by sa-dsN / user / sa-promote          MR7 promote only if owner holds all tags
-  MR8 audit of uploads and alias moves
-  MR-P1 promote without approved manifest: fails        MR-P3 sa-promote writes TQA or reads unapproved: denied
-  MR-P2 TQA identity writes prod registry: denied       MR-P4 prod digest equals approved digest
+TESTS: MR1-MR8, MR-x (test-results.md)

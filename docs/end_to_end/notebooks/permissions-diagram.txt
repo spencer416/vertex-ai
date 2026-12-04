@@ -1,65 +1,28 @@
 NOTEBOOKS (Vertex AI Workbench): PERMISSIONS, TQA ONLY (plain text)
---> granted     -x-> deliberately NOT granted
-
-TWO RULES
-  1. USED AS THE USER. The person signs in inside the notebook with their own account.
-     BigQuery runs AS THE PERSON, with the person's own tags.
-     The instance's service account (sa-nb-dsN) is only the VM's identity: NO BigQuery,
-     NO tags, NO storage, NO Vertex AI.
-  2. NO OUTSIDE NETWORK. Private subnet, no external IP, no NAT, no internet route.
-     Only Google APIs are reachable (Private Google Access).
-     Python packages come from an approved Artifact Registry repo.
-  PRODUCTION HAS NO NOTEBOOKS. Automation creates and deletes instances.
+ACCESS = GROUP MEMBERSHIP, USED AS THE USER. [GR] = group, bound once. --> granted  -x-> not granted
+The person signs in; every query runs AS THE PERSON, limited by their own data groups.
+The VM SA (sa-nb-<person>) has NO data access. NO outside network. PROD HAS NO NOTEBOOKS.
 
 TQA
-  sa-provisioner (Terraform / CI, on approved access request)
-      --> notebooks.admin + serviceAccountUser on sa-nb-dsN      --> creates / deletes wb-dsN
-                                                                     (single user, no external IP)
-  Real user dsN
-      --> notebooks.runner (own instance only)                   --> opens wb-dsN
-      --> jobUser + dataViewer + FGR on OWN tags (AS THE USER)   --> EDW tagged + feature tables
-      --> dataViewer                                             --> res-dsN
-      -x-> create an instance, choose an SA, actAs, aiplatform.user, storage.*
-      -x-> open another person's instance
+  Platform automation --> creates the single-user instance (sets no IAM)
+  Person --member--> [GR] GCP-ML-TQA-T-DS            --> notebooks.runner        --> opens own instance
+         --member--> [GR] GCP-DATA-<DOMAIN>-PII-READ  --> FGR + dataViewer        --> tagged tables (as the person)
+  sa-nb-<person> (VM only) --wiring--> artifactregistry.reader, logging.logWriter
+                           -x-> any BigQuery role, any tag, storage.*, aiplatform.user, tokenCreator
+  instance -x-> public internet (no external IP, no NAT, egress deny; restricted.googleapis.com only)
 
-  sa-nb-dsN (VM identity only)
-      --> logging.logWriter                                      --> logs
-      --> artifactregistry.reader                                --> approved package repo
-      -x-> ANY BigQuery role, ANY policy tag
-      -x-> aiplatform.user (cannot launch or deploy), storage.*, tokenCreator
+PROD: Workbench API not enabled. Everyone -x-> notebooks.
 
-NETWORK (TQA)
-  private subnet, Private Google Access ON, no NAT, no default internet route
-  firewall: deny all egress except Google API range 199.36.153.8/30 and DNS
-  org policy compute.vmExternalIpAccess: deny
-  public internet  <-x-  no route
-  Not blockable without VPC Service Controls: copying data to ANOTHER Google project's
-  bucket or dataset over the Google API path (record it; test VPC-SC with the colleague).
-  Code leaves the notebook by an approved private path (decision pending).
+REMOVE A MEMBER
+  from GCP-ML-TQA-T-DS          cannot open the notebook
+  from GCP-DATA-*-PII-READ      that data denied inside the notebook too
 
-PROD
-  Workbench API not enabled; notebooks.instances.create denied.     Everyone -x-> notebooks
-
-TESTS                                                       (admin = I can run it; real user = needs a login)
-  NB1  user creates instance / picks SA: denied              real user
-  NB2  automation creates and deletes wb-ds1: works          admin
-  NB3  ds2 opens wb-ds1: denied                              real user
-  NB4  BEFORE login, BigQuery from notebook: fails           real user
-  NB4a AFTER login, tagged queries: per the user's tags      real user
-  NB4b metadata-server token against BigQuery: denied        admin SSH
-  NB5  submit pipeline / deploy: denied                      real user
-  NB6  list pl-ds* buckets: denied                           real user
-  NB7  mint token for another SA: denied                     real user
-  NB9  instance on default Compute SA: record the bypass     admin
-  NB11 read res-ds1 and feat_aml per the user's tags         real user
-  NB12 idle shutdown stops the VM                            admin
-  NB-N1 no external IP                                       admin
-  NB-N2 curl public site / pypi.org: fails                   admin SSH
-  NB-N3 reach *.googleapis.com: works                        admin SSH
-  NB-N4 pip via approved repo works, via PyPI fails          admin SSH
-  NB-N5 git clone from GitHub: fails (record approved path)  admin SSH
-  NB-N6 copy data to a bucket in another project: record     real user
-  NB-N7 sign-in works without internet (no-launch-browser)   real user
-  NB-N8 downloads / nbconvert / root disabled: record        real user
-  NB-P1 create instance in prod: denied                      admin
-  NB-P2 Workbench API in prod: not enabled                   admin
+TESTS (design only)
+  NB1   user creates instance / picks SA: denied
+  NB3   another person opens it: denied
+  NB4   before sign-in, BigQuery: fails;  NB4a after sign-in: per data groups
+  NB4c  removed from a data group, query again in the open notebook: denied after sync
+  NB5-7 launch / list buckets / mint tokens: denied
+  NB-N1..N5 network: no external IP; internet and PyPI fail; Google APIs work; AR only; GitHub fails
+  NB-N6 copy to another project's bucket: blocked by VPC-SC
+  NB-P1/P2 prod: denied / API not enabled

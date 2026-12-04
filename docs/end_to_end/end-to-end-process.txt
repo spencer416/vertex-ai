@@ -1,89 +1,65 @@
 END TO END: DATA SCIENTIST PROCESS (plain text, top to bottom)
-[H] human   [A] automation (CI, Terraform)   [S] service account at work
-[G] approval gate   [R] resource   [P] production (no humans)
+CORE CONCEPT: ACCESS = GROUP MEMBERSHIP. Removing a person or SA from a group ends the access
+(AD sync up to ~1 h + IAM propagation). Nobody grants access to an individual.
 
- TQA: humans explore and review. PROD: fully automated.
-==============================================================================
+[H] human   [A] automation (CI)   [S] service account at work   [G] approval gate
+[GR] group (membership = access)  [R] resource   [P] production (no humans)
+T = tenant
 
-0  ONBOARDING (automated)
-   [H] data scientist files an access request (data, purpose, tags)
+0  ONBOARDING: JOIN GROUPS (no IAM change)
+   once per tenant: [A] platform builds resources; IAM team binds the groups ONCE
+                    [GR] sa-run-T added to GCP-DATA-*-PII-READ-SVC (steward approves)
+   per person:      [H] request groups -> [G] tenant owner + data steward approve
+                    [GR] person added to GCP-ML-TQA-T-DS and GCP-DATA-*-PII-READ
         |
         v
-   [G] data owner approves
-        |
-        v
-   [A] automation provisions from ONE mapping file:
-       runtime SA sa-dsN, bucket pl-dsN, dataset res-dsN, tag grants,
-       notebook wb-dsN, WIF actor binding
-        |
-        v
-1  EXPLORE IN TQA (notebook)                              TQA ONLY
-   [H] Workbench notebook wb-dsN: private network, NO internet.
-       The person signs in with their own account; BigQuery runs AS THE PERSON.
-       The VM service account sa-nb-dsN has NO data access.
-       (cannot launch, cannot read buckets, cannot mint tokens)
-        |
-        v
-   [H] code, pipeline and manifest leave through an approved private path
-       into a GitHub branch
+1  EXPLORE IN TQA (notebook, AS THE USER)                         TQA ONLY
+   [H] Workbench, no internet. Person signs in; BigQuery runs as the person and sees
+       only the tags of their data groups. VM SA has no data access.
+   [H] code leaves through an approved private path into GitHub
         |
         v
 2  CODE REVIEW (GitHub)
-   [H] pull request
-        v
-   [A] CI checks: tag lineage of every output column,
-       no escalation, image pinned by digest
-        v
-   [G] CODEOWNERS and data owner review
-        v
-   [A] merge to main
+   [H] pull request -> [A] CI checks (derived tables tagged, no CTAS, metric
+       allow-list, image digest) -> [G] tenant approvers (GCP-ML-T-APPROVERS)
         |
         v
-3  RUN IN TQA (launched by automation, never by the person)
-   [A] workflow_dispatch: GitHub actor -> sa-dsN (WIF binding)
-        v
-   [S] feature pipeline as sa-feat -> tagged feature table
-        v
-   [S] training pipeline as sa-dsN -> reads features, trains
-        |--> [R] Experiments (params, metrics)
-        '--> [R] Model Registry: new version, label data_tags
-                 '--> optional TQA test endpoint (CI deploys as sa-serve-dsN)
+3  RUN IN TQA (CI launches, SA runs)
+   [A] GitHub Actions -> WIF -> sa-ci-T (wiring: actAs on its own SAs only)
+   [S] pipelines run as sa-run-T: read data via its -SVC data groups,
+       write TAGGED feature and result tables
+   [R] experiments, model registry, optional test endpoint (runs as sa-serve-T)
         |
         v
 4  REVIEW RESULTS (view only)
-   [H] runs, metrics, logs in the console; results dataset res-dsN;
-       analysis in the notebook
-        |-- iterate ----------------------------------> back to 1
+   [H] runs, metrics, models, res_T via GCP-ML-TQA-T-DS
         |
-        v good model
+        v
 5  PROMOTION GATE
-   [H] promotion request: model version + image digest + change ticket
-        v
-   [G] approvals: data owner, model risk, change management
-        v
-   [A] CI checks: owner holds every tag in data_tags, digest signed,
-       release manifest written
+   [G] tenant approvers, data steward, model risk, change
+   [A] CI: the tenant's -SVC groups hold every tag in the model's data_tags
         |
         v
-==============================================================================
-6  PRODUCTION  (fully automated, no humans, no notebooks)
-   [P] prod CI PULLS the approved release; sa-promote copies model + image by digest
-        v
-   [P] scheduled or event run by CI: feature then scoring pipelines as sa-prod-run
-        v
-   [P] batch scores or private endpoint as sa-prod-serve
-        v
-   [P] outputs to the prod results dataset and downstream systems
-        v
-   [P] monitoring, logs, audit -> alerts to platform on-call
-        '--- rollback: CI moves the model alias back
+6  PRODUCTION (no humans)
+   [P] sa-promote pulls the approved release
+   [P] sa-prod-run-T (prod -SVC data groups) runs feature + scoring pipelines
+   [P] private endpoint as sa-prod-serve-T; callers in GCP-ML-PROD-T-INVOKERS
         |
         v
-   [H] data scientist sees approved metrics and reports ONLY
-       (no prod data, no console, no notebooks)
+7  OFFBOARDING = REMOVE FROM GROUPS
+   [GR] leaver / mover removed in AD;  retired workload: sa-run-T removed from -SVC
+   [G]  after sync + propagation: BigQuery denied, tagged derived tables denied,
+        Vertex AI views gone. No IAM edit.
 
-WHY PROD DIFFERS
-  - No human holds any role on prod data, buckets, Vertex AI or BigQuery (break-glass only, logged).
-  - Workbench API not enabled in prod; notebook creation denied.
-  - Code from main only, images by digest; nothing built or edited in prod.
-  - Prod pulls approved releases. TQA never pushes. No TQA identity holds any prod role.
+WHAT REMOVAL DOES NOT COVER (and the control)
+  untagged copies (CTAS, exports)        -> create derived tables WITH tags; CI blocks CTAS
+  results fetched / sessions held open   -> measured in revocation tests; urgent: disable account or SA
+  what a person already saw              -> device controls, VPC-SC, audit
+
+STAGE              ACCESS FROM                                  REMOVAL MEANS
+0 onboarding       AD membership; -SVC membership               n/a
+1 explore          GCP-ML-TQA-T-DS + GCP-DATA-*-PII-READ        notebook and data denied
+2 review           GitHub, GCP-ML-T-APPROVERS                   cannot approve
+3 run              wiring (launch) + -SVC data groups           pipelines fail at first tagged read
+4 view results     GCP-ML-TQA-T-DS                              runs, experiments, models hidden
+6 production       prod -SVC groups, -INVOKERS                  prod workload or app loses access

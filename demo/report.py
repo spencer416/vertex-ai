@@ -5,7 +5,7 @@ import json, os, collections
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 RES = os.path.join(ROOT, "tests", "components", "results.json")
 DOCS = os.path.join(ROOT, "docs", "end_to_end")
-TITLES = {"feature_store": "Feature Store (offline)", "experiments": "Experiments", "model_registry": "Model Registry", "model_endpoints": "Model Endpoints"}
+TITLES = {"feature_store": "Feature Store (offline)", "experiments": "Experiments", "model_registry": "Model Registry", "model_endpoints": "Model Endpoints", "revocation": "Revocation (removal from groups)"}
 FINDINGS = {
     "feature_store": [
         "A Feature Group in AML pointing at EDW needs the **Vertex AI service agent** to hold `bigquery.dataViewer` on the feature dataset (metadata read). It holds no tag grant, so tagged columns stay closed to it.",
@@ -21,6 +21,13 @@ FINDINGS = {
         "Models are visible project-wide (MR3). The `data_tags` label is the hook for the promotion check (MR1b, MR7).",
         "`sa-dsN` holds `aiplatform.user`, so it can move version aliases (MR4-sa-ds1). Give runtime SAs a custom role without `models.update` if aliases are a promotion gate.",
         "**Confused deputy (MR5):** `sa-ds2`, which cannot read `pl-ds1`, registered a model from ds1's artifact. The Vertex AI service agent read the bucket for it. Fix: one project per person or domain, or VPC-SC, or a CI check that the artifact URI is in the caller's own bucket. Never let people or other SAs call `models.upload`.",
+    ],
+    "revocation": [
+        "Removal stands in for AD group removal (sandbox has no AD): add the AD sync interval (15-60 min) in production.",
+        "Measured propagation after removal: tagged column 89-111 s (R1), whole table 90 s (R8), Vertex AI views 87 s (R9). Re-adding: seconds (R10).",
+        "Tagged derived tables are revoked too (R3). **Untagged copies are not (R4)**: block CTAS and untagged outputs.",
+        "**Gaps:** earlier query results fetched by job ID (R5a) and a Storage Read API session opened before removal (R6) stay readable for a while; a new session is denied (R6b). For urgent cases suspend the account or disable the SA.",
+        "FAIL rows R4, R5a, R6 are the documented gaps, not test errors.",
     ],
     "model_endpoints": [
         "Invoker IAM is project-wide: a custom predict-only role on the project lets the holder call **every** endpoint (EP5).",
@@ -51,7 +58,7 @@ def main():
         open(os.path.join(DOCS, comp, "test-results.md"), "w").write("\n".join(out))
         summary.append(f"| {title} | {p} | {len(rows)} | [{comp}/test-results.md]({comp}/test-results.md) |")
         print(f"{comp}: {p}/{len(rows)}")
-    summary += ["", "Notebooks: not part of the demo (design only, see `notebooks/`).", ""]
+    summary += ["", "Notebooks: not part of the demo (design only, see `notebooks/`).", "Revocation tests: `tests/revocation/` (direct binding removal stands in for AD group removal).", ""]
     open(os.path.join(DOCS, "test-results.md"), "w").write("\n".join(summary))
 
 
