@@ -1,0 +1,17 @@
+== A. tokenCreator on a runtime SA
+A0 bob mints a token for sa-ds1 (no grant)                      : NO   (expect NO)
+A1 bob mints a token for sa-ds1 (tokenCreator granted)          : YES   (expect YES)
+A2 bob-as-sa-ds1 reads client full_name (bob is NOT entitled)  : ALLOWED   (bypass if ALLOWED)
+A3 bob-as-sa-ds1 lists bucket pl-ds1                            : ALLOWED   (bypass if ALLOWED)
+A4 sa-ds1 itself holds actAs on sa-ds1                          : NO
+A5 after revoke, bob mints a token for sa-ds1                  : YES   (expect NO)
+
+== B. actAs (serviceAccountUser) on a runtime SA, no tokenCreator
+B1 bob launches a pipeline as sa-ds1                            : SUBMITTED   (bypass if SUBMITTED)
+14:21:52 {'probe-ds1-ds1-by-ds2-1796411866': 'SUCCEEDED'}
+B2 that run (submitted by bob) read: identity=sa-ds1 bq={'client': 'ALLOWED', 'deposits': 'ALLOWED', 'payments': 'ALLOWED'}
+B3 after revoke, bob launches as sa-ds1                         : SUBMITTED   (expect SUBMIT_DENIED)
+
+== C. Basic roles: do Owner/Editor carry the same power?
+C roles/editor includes: iam.serviceAccounts.actAs 
+C roles/owner includes: iam.serviceAccounts.actAs 

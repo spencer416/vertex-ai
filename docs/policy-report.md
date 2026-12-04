@@ -52,6 +52,24 @@ Notes for the Cloud team:
 | P6 | Audit: `CreatePipelineJob` logs show submitter and denied attempts (codes 3, 6) | Evidence found |
 | P7 | Run record carries `serviceAccount` and `requester` label | Yes |
 
+## 3b. tokenCreator and actAs bypass tests (`tests/tokencreator.sh`, grants temporary and reverted)
+
+| ID | Test (bob is NOT entitled to client data or `pl-ds1`) | Result |
+|---|---|---|
+| A0 | bob mints a token for `sa-ds1`, no grant | Denied |
+| A1 | Same after `tokenCreator` on `sa-ds1` | Allowed |
+| A2 | bob as `sa-ds1` reads client `full_name` | **Allowed (bypass)** |
+| A3 | bob as `sa-ds1` lists `pl-ds1` | **Allowed (bypass)** |
+| A4 | `sa-ds1` holds `actAs` on itself | No (needs `serviceAccountUser` on itself if launched with its own token; verify) |
+| B1 | bob given `actAs` only, launches a pipeline as `sa-ds1` | **Submitted (bypass)** |
+| B2 | That run read client, deposits and payments | All allowed |
+| C | `roles/editor` and `roles/owner` | **Both include `iam.serviceAccounts.actAs`** |
+| A5/B3 | After revoke | Still allowed for 2.5+ min, denied later. **Revocation lag is several minutes.** Verified denied afterwards |
+
+Conclusion: `tokenCreator` or `actAs` on a runtime SA equals full access to everything that SA can read. No human should hold either, and basic Owner/Editor roles must not be given to people.
+
+**State after this test:** the admin's `tokenCreator` on all SAs and the stand-in people's `aiplatform.user` and `actAs` were removed (Terraform switches `harness_impersonation` and `persons_can_launch`, both default off). All three runtime-SA IAM policies are empty. Result datasets `res_dsN` were added for results delivery. Real users: `infra/real_users.tf`. Guardrails for the colleague: `infra/folder-policies/` (draft, unapplied). See `docs/colleague-test-plan.md`.
+
 ## 4. Findings and risks
 
 | Sev | Finding | Impact | Fix for corporate |
@@ -61,6 +79,8 @@ Notes for the Cloud team:
 | **Medium** | **Project Owner bypasses all bucket isolation** (admin read `pl-ds2`) | Owners and folder admins can read every person's results. `volenin@` is folder admin on the parent folder and could grant himself access | Deny policies (not testable here), keep Owner off prod, break-glass only |
 | Medium | Tag grants are direct and per-principal | Drift and audit effort grow with people and tags | Automate from the access-request system, or use a group per tag |
 | Low | SDK warns that the submitter cannot `storage.buckets.get` the pipeline root | Cosmetic, the run still works | Ignore, or add a custom role with `storage.buckets.get` |
+| **High** | Anyone holding `tokenCreator` or `actAs` on a runtime SA, or basic Owner/Editor, bypasses all separation (section 3b) | Full access to that SA | No human holds these. Deny policies as backstop |
+| Medium | IAM revocation takes several minutes to take effect | Leaver access lingers | Plan for it, record the time, remove tag grants first |
 | Info | Parallel submits collide on the default job ID | Test-harness problem | Set a unique `job_id` (done) |
 
 ## 5. Not tested (and why)

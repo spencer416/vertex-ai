@@ -24,8 +24,17 @@ resource "google_service_account" "runtime" {
 }
 
 # Admin can act as each stand-in person via impersonation (no keys).
+variable "harness_impersonation" {
+  description = "TEST HARNESS ONLY: admin may impersonate stand-in people and runtime SAs. Keep false for real-user tests."
+  default     = false
+}
+variable "persons_can_launch" {
+  description = "Stand-in people hold aiplatform.user + actAs on own SA (direct launch). Target design: false (launch via CI/portal)."
+  default     = false
+}
+
 resource "google_service_account_iam_member" "admin_impersonates_person" {
-  for_each           = local.people
+  for_each           = var.harness_impersonation ? local.people : {}
   service_account_id = google_service_account.person[each.key].name
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = var.admin
@@ -34,7 +43,7 @@ resource "google_service_account_iam_member" "admin_impersonates_person" {
 # TEST HARNESS ONLY: admin may also impersonate the runtime SAs to run the access tests.
 # Remove for corporate rollout (humans must never hold tokenCreator on runtime SAs).
 resource "google_service_account_iam_member" "admin_impersonates_runtime" {
-  for_each           = local.people
+  for_each           = var.harness_impersonation ? local.people : {}
   service_account_id = google_service_account.runtime[each.key].name
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = var.admin
@@ -42,7 +51,7 @@ resource "google_service_account_iam_member" "admin_impersonates_runtime" {
 
 # Gate 2: each person may actAs ONLY their own runtime SA.
 resource "google_service_account_iam_member" "person_acts_as_own_runtime" {
-  for_each           = local.people
+  for_each           = var.persons_can_launch ? local.people : {}
   service_account_id = google_service_account.runtime[each.key].name
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${google_service_account.person[each.key].email}"
@@ -59,7 +68,7 @@ locals {
 }
 
 resource "google_project_iam_member" "launch" { # create Vertex AI jobs
-  for_each = merge(local.launchers, local.runtimes) # runtime SA needs it to start child jobs
+  for_each = var.persons_can_launch ? merge(local.launchers, local.runtimes) : local.runtimes # runtime SA needs it for child jobs
   project  = google_project.aml.project_id
   role     = "roles/aiplatform.user"
   member   = "serviceAccount:${each.value}"
