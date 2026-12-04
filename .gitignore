@@ -1,0 +1,12 @@
+# Secrets: never commit
+users.txt
+*.tfvars
+*.tfstate
+*.tfstate.*
+.terraform/
+*.pem
+*.key
+.env
+.venv/
+tfplan
+.DS_Store
