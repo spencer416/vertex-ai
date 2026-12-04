@@ -15,7 +15,7 @@ Evidence: sandbox tests in `docs/end_to_end/*/test-results.md` and `tests/` (IDs
 | D4 | **No internet path.** Shared VPC, private subnets, no external IPs, no Cloud NAT, `restricted.googleapis.com` only, egress firewall deny. Packages come from Artifact Registry remote repos inside the perimeter. | Workloads and notebooks cannot reach outside the perimeter by any route. |
 | D5 | **People view; machines change.** People never hold `aiplatform.user`, `actAs`, `tokenCreator` or `storage.*`. Every run, deploy and promotion is done by a tenant SA, launched from CI after review. | tokenCreator or actAs = full bypass (T2, tokencreator tests). |
 | D6 | **Data access follows policy tags granted to groups.** Writes go to tagged tables (create, then `INSERT … SELECT`). Derived data inherits source tags. | CTAS drops tags (FS2). Derived metrics leak (EX5). |
-| D7 | **Separate duty groups.** Platform engineering, operations, security, data stewards and tenants are different groups with different rights. Nobody does everything. | Colleague's review; regulated bank. |
+| D7 | **Separate duty groups, sourced from Active Directory.** Platform engineering, operations, security, data stewards and tenants are different AD groups synced to Cloud Identity. Data-access groups (per tag, steward-approved) are separate from tenant groups. Service accounts get grants directly through Terraform, never through AD. | Colleague's review; regulated bank. |
 | D8 | **Production has no human path.** No notebooks, no console data access. CI pulls only approved releases. | Least privilege; audit. |
 | D9 | **Every finding has a guardrail**: org policy, IAM deny, VPC-SC or a CI check (section 10). | Defence in depth. |
 
@@ -297,7 +297,78 @@ flowchart LR
 | `sa-run-<tenant>` | Read its tenant's tags; write own bucket and results; register models in its own project | Other tenants' buckets; other projects' Vertex AI |
 | Break-glass | Time-boxed, two-person, alerts to Security | Standing access |
 
-**Group membership is the only grant path to people.** Tags are granted to `grp-ml-tenant-X-ds`, and the tenant runtime SA is also a member of a tenant data group (or holds a direct tag grant made by Terraform). Joiners and leavers change groups, never IAM.
+**Group membership is the only grant path to people.** Joiners, movers and leavers change AD group membership, never GCP IAM.
+
+### 7.1 Active Directory groups as the source of truth
+
+```mermaid
+flowchart LR
+  classDef ad fill:#f3e9ff,stroke:#7a3fc7,color:#3a1566
+  classDef g fill:#e8f1ff,stroke:#2b5fc7,color:#0b2a66
+  classDef sa fill:#fff4e0,stroke:#c77a00,color:#5a3600
+  classDef r fill:#eaf7ee,stroke:#2e8b57,color:#12452a
+  classDef x fill:#ffe9e9,stroke:#d12f2f,color:#6b1111
+
+  REQ["Access request tool<br/>(IGA: approval by manager<br/>+ data steward / tenant owner)"]:::ad
+  AD["Active Directory<br/>GCP-* groups and members"]:::ad
+  SYNC["GCDS or Entra ID provisioning<br/>one-way sync, scheduled"]:::ad
+  CI["Cloud Identity groups<br/>same names, read-only in GCP"]:::g
+  TF["Terraform (infra repo)<br/>binds groups to roles and tags"]:::sa
+  IAM["GCP IAM: projects, datasets,<br/>policy tags, buckets"]:::r
+  SAS["Tenant SAs<br/>sa-ci / sa-run / sa-serve"]:::sa
+  GCPADM["GCP admins"]:::x
+
+  REQ -->|"add / remove member"| AD
+  AD --> SYNC
+  SYNC --> CI
+  TF -->|"group → role binding (once)"| IAM
+  CI -.->|"membership decides who"| IAM
+  TF -->|"direct grants, steward-approved PR"| SAS
+  SAS --> IAM
+  GCPADM -.->|"cannot edit synced groups<br/>(sync overwrites; admin role not granted)"| CI
+
+  linkStyle 7 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
+```
+
+**How AD groups reach GCP**
+| Option | How | Fit |
+|---|---|---|
+| **A. Sync (recommended)** | Google Cloud Directory Sync from on-prem AD, or Microsoft Entra ID provisioning, creates the same groups in Cloud Identity | Works with every product used here: IAM, policy tags, Vertex AI, Workbench, console |
+| B. Workforce Identity Federation | No sync; IAM binds `principalSet://iam.googleapis.com/locations/global/workforcePools/<pool>/group/<id>` | Some products and console features do not support workforce identities. **Verify** BigQuery policy tags, Vertex AI and Workbench support before choosing |
+
+**Two kinds of group, two owners**
+| AD group | Example | Bound in GCP to | Membership approved by |
+|---|---|---|---|
+| Data access (per domain and sensitivity) | `GCP-DATA-CLIENT-PII-READ`, `GCP-DATA-DEPOSITS-PII-READ`, `GCP-DATA-PAYMENTS-PII-READ` | `categoryFineGrainedReader` on that policy tag, `dataViewer` on the domain datasets | **Data steward** of the domain |
+| Tenant role | `GCP-ML-TQA-RETAIL-DS`, `GCP-ML-TQA-RETAIL-APPROVERS` | `aiplatform.viewer`, `logging.viewer`, `bigquery.jobUser`, `res` dataset read, Workbench, in `ml-tqa-retail` | **Tenant owner** (team lead) |
+| Platform duty | `GCP-MLP-PLATFORM-ENG`, `GCP-MLP-OPS`, `GCP-MLP-SECURITY` | Roles in section 7 | Platform / Security leads |
+| Break-glass | `GCP-MLP-BREAKGLASS` | Elevated, time-boxed (Privileged Access Manager) | Two approvers; alert to Security |
+
+Why separate data groups from tenant groups: an auditor's question "who can read client PII?" is answered by **one** group, and the data steward approves data access without owning the ML projects.
+
+**Rules**
+1. **People get GCP access only through AD groups.** Org policy `iam.allowedPolicyMemberDomains` = corporate customer ID. A CI check on the infra repo rejects any `user:` binding.
+2. **Service accounts are not AD members.** Tenant SAs get their tags by **direct grant in Terraform**, through a PR approved by the data steward. Removing a person from an AD group never affects a pipeline (section 7: no cascade between people and SAs).
+3. **Tenant integrity check (daily job):** every member of `GCP-ML-<env>-<tenant>-DS` must be in **all** the tenant's data groups. Anyone who is not is reported, because the tenant project would show them derived data they are not entitled to (section 3 rule).
+4. **No GCP-side editing of synced groups.** Nobody holds Groups Admin in Cloud Identity except the sync account. Changes happen in AD, with an audit trail in the access request tool.
+5. **Prod groups have no data roles.** Prod groups exist only for break-glass and read-only monitoring.
+6. **Nested groups:** avoid them for data groups, so one membership equals one approval. If used, the sync must flatten them, and the integrity check covers them.
+
+**Timing (revocation)**
+| Event | Takes effect in GCP |
+|---|---|
+| Leaver disabled in AD | Next sync suspends the Cloud Identity user, so sign-in is blocked. Run leavers on a short sync interval or an event-driven push |
+| Removed from a group | Sync interval + IAM propagation. We measured **several minutes** of propagation in the sandbox |
+| Urgent revoke | Suspend the user in Cloud Identity directly (break-glass runbook), then fix AD |
+
+**Sandbox note:** the sandbox account cannot create AD or Cloud Identity groups. Policy tags there are granted to individual principals. The group bindings above are a like-for-like swap (`serviceAccount:` or `user:` member → `group:` member) and should be tested by the colleague with real groups (test G1–G4 below).
+
+| ID | Test | Expected |
+|---|---|---|
+| G1 | Add a user to `GCP-DATA-DEPOSITS-PII-READ` in AD | After sync, the user reads the deposits PII column |
+| G2 | Remove the user | After sync + propagation, denied; measure the time |
+| G3 | Remove a data scientist from the tenant group while their tenant pipeline runs | Pipeline still succeeds (SA grants are separate) |
+| G4 | User in the tenant group but missing one of the tenant's data groups | Daily integrity check reports them |
 
 ---
 
@@ -461,7 +532,7 @@ All four components were run twice (2026-12-04) with identical results. These fi
 1. Option C tenancy (platform + per-tenant projects) and the "tenant = same data entitlement" rule.
 2. Two enforced perimeters (TQA, Prod) with **no egress rules**, and the ingress rules R1–R5.
 3. Network baseline: no internet path, `restricted.googleapis.com` only, private PSC endpoints.
-4. The group model and separation of duties in section 7, with break-glass.
+4. The group model and separation of duties in section 7: AD groups synced to Cloud Identity as the only path for people, data-access groups owned by data stewards, and break-glass.
 5. Org policies, IAM deny policies and the CI checks as mandatory guardrails.
 6. The single cross-perimeter rule R3 (read-only release pull into Prod).
 7. Known residual risks: console screen copy on a managed device; model memorisation; GitHub-hosted runners outside the perimeter until self-hosted runners exist.
