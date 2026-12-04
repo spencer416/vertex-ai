@@ -16,12 +16,12 @@ TQA
       --> dataEditor (INSERT SELECT, tags kept)                   --> feat_aml
       --> aiplatform.user                                         --> Feature Group
 
-  sa-dsN (training), sa-nb-dsN (notebook)
-      --> dataViewer + FGR on their own tags                      --> feat_aml
+  sa-dsN (training)
+      --> dataViewer + FGR on its own tags                        --> feat_aml
 
   Real user dsN (view only)
       --> aiplatform.viewer                                       --> Feature Group metadata
-      --> dataViewer + FGR own tags + jobUser                     --> feat_aml
+      --> dataViewer + FGR own tags + jobUser (console or notebook, AS THE USER) --> feat_aml
       -x-> create / update / delete a Feature Group
       -x-> aiplatform.user, feature admin roles
 

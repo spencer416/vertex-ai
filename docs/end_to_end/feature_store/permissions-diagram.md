@@ -15,7 +15,6 @@ flowchart LR
   CI["GitHub Actions<br/>(external trigger, WIF)"]:::ext
   FW["sa-feat<br/>feature pipeline"]:::sa
   SA["sa-dsN<br/>training"]:::sa
-  NBK["sa-nb-dsN<br/>notebook identity"]:::sa
   U["Real user dsN<br/>view only"]:::human
 
   subgraph EDW["EDW project (TQA)"]
@@ -32,13 +31,12 @@ flowchart LR
   FW -->|"dataEditor<br/>INSERT SELECT, tags kept"| FT
   FW -->|"aiplatform.user<br/>maintains Feature Group"| FG
   SA -->|"dataViewer + FGR own tags<br/>training reads"| FT
-  NBK -->|"dataViewer + FGR own tags<br/>explore features"| FT
   U -->|"aiplatform.viewer"| FG
-  U -->|"dataViewer + FGR own tags"| FT
+  U -->|"dataViewer + FGR own tags<br/>console or notebook, as the user"| FT
   FG -.->|"points to"| FT
   U -.->|"no create, update, delete"| FG
 
-  linkStyle 9 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
+  linkStyle 8 stroke:#d12f2f,stroke-width:2px,stroke-dasharray:5 4
 ```
 
 ## Production (no humans)
@@ -82,9 +80,9 @@ flowchart LR
 | TQA | `sa-feat` | source datasets | `dataViewer` + FGR on the 3 tags | Reads source columns |
 | | | `feat_aml` | `dataEditor` | Writes features (table created tagged first) |
 | | | AML project | `aiplatform.user`, `bigquery.jobUser` | Feature Group, queries |
-| | `sa-dsN`, `sa-nb-dsN` | `feat_aml` | `dataViewer` + FGR on own tags | Training and exploration |
+| | `sa-dsN` | `feat_aml` | `dataViewer` + FGR on own tags | Training |
 | | Real user | AML project | `aiplatform.viewer`, `bigquery.jobUser` | View metadata, own queries |
-| | | `feat_aml` | `dataViewer` + FGR own tags | Read features as themselves |
+| | | `feat_aml` | `dataViewer` + FGR own tags | Read features as themselves (console or notebook login) |
 | | Real user | never | `aiplatform.user`, feature admin roles | No create or delete |
 | Prod | `sa-prod-run` | prod sources, `feat_aml_prod` | `dataViewer` + FGR / `dataEditor` | Builds prod features on schedule |
 | | people, TQA identities | prod | **none** | No path to prod data |

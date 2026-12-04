@@ -4,6 +4,7 @@ Test environment and evidence for isolating Vertex AI Pipelines per person: poli
 
 | Path | What |
 |---|---|
+| **`docs/architecture/secure-ml-platform-design.md`** | **Architecture design for the corporate platform: tenancy decision, projects, VPC-SC perimeters, network, groups and duties, exfiltration controls, guardrails, verification plan** |
 | `docs/environment.md` | What is set up (start here) |
 | `docs/permissions-diagram.md` | Diagrams: who can do what, tag matrix, withheld `actAs`/`tokenCreator` |
 | `docs/permissions-diagram.txt` | Same diagrams as plain text |
@@ -12,6 +13,8 @@ Test environment and evidence for isolating Vertex AI Pipelines per person: poli
 | `docs/policy-report.md` | Setup table, test results, findings, corporate migration checklist |
 | `docs/colleague-test-plan.md` | Permissions to set and test cases for real users |
 | `docs/test-plan-v2.md` | Scope and tag matrix |
+| `demo/` | Demo: 3 use cases, feature / training pipelines, deploy, access checks, results report (`demo.py`, `checks.py`, `report.py`) |
+| `docs/end_to_end/test-results.md` | Component test results (per-component files in each folder) |
 | `infra/` | Terraform: folder, 2 projects, SAs, buckets, taxonomies, tags, grants, real-user support |
 | `infra/folder-policies/` | Draft org and deny policies (unapplied, deny permission names unverified) |
 | `data/load.sh` | Generates mock rows inside BigQuery |

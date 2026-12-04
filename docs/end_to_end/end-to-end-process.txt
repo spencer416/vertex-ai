@@ -18,12 +18,14 @@ END TO END: DATA SCIENTIST PROCESS (plain text, top to bottom)
         |
         v
 1  EXPLORE IN TQA (notebook)                              TQA ONLY
-   [S] Workbench notebook wb-dsN runs as sa-nb-dsN
-       queries tagged BigQuery with the person's tags
+   [H] Workbench notebook wb-dsN: private network, NO internet.
+       The person signs in with their own account; BigQuery runs AS THE PERSON.
+       The VM service account sa-nb-dsN has NO data access.
        (cannot launch, cannot read buckets, cannot mint tokens)
         |
         v
-   [H] code, pipeline and manifest pushed to a GitHub branch
+   [H] code, pipeline and manifest leave through an approved private path
+       into a GitHub branch
         |
         v
 2  CODE REVIEW (GitHub)

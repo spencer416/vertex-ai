@@ -13,3 +13,5 @@ tfplan
 gcp-mlops-platform-context.md
 vertex-ai-sa-test-plan.md
 tests/out/
+demo/state.json
+__pycache__/

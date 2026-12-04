@@ -1,0 +1,492 @@
+{
+  "feature_store:FS-run-uc1": {
+    "component": "feature_store",
+    "id": "FS-run-uc1",
+    "test": "feature pipeline uc1 as sa-feat",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 15:57:40"
+  },
+  "feature_store:FS-run-uc2": {
+    "component": "feature_store",
+    "id": "FS-run-uc2",
+    "test": "feature pipeline uc2 as sa-feat",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 15:57:40"
+  },
+  "feature_store:FS-run-uc3": {
+    "component": "feature_store",
+    "id": "FS-run-uc3",
+    "test": "feature pipeline uc3 as sa-feat",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 15:57:40"
+  },
+  "model_registry:MR1-uc1": {
+    "component": "model_registry",
+    "id": "MR1-uc1",
+    "test": "training pipeline uc1 as sa-ds1 uploads a model version",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:09:55"
+  },
+  "experiments:EX1-uc1": {
+    "component": "experiments",
+    "id": "EX1-uc1",
+    "test": "pipeline logs params and metrics to exp-uc1",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:09:55"
+  },
+  "feature_store:FS4-uc1": {
+    "component": "feature_store",
+    "id": "FS4-uc1",
+    "test": "point-in-time read of uc1_features as sa-ds1 (its own tags)",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:09:55"
+  },
+  "model_registry:MR1-uc2": {
+    "component": "model_registry",
+    "id": "MR1-uc2",
+    "test": "training pipeline uc2 as sa-ds2 uploads a model version",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:09:55"
+  },
+  "experiments:EX1-uc2": {
+    "component": "experiments",
+    "id": "EX1-uc2",
+    "test": "pipeline logs params and metrics to exp-uc2",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:09:55"
+  },
+  "feature_store:FS4-uc2": {
+    "component": "feature_store",
+    "id": "FS4-uc2",
+    "test": "point-in-time read of uc2_features as sa-ds2 (its own tags)",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:09:55"
+  },
+  "model_registry:MR1-uc3": {
+    "component": "model_registry",
+    "id": "MR1-uc3",
+    "test": "training pipeline uc3 as sa-ds3 uploads a model version",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:09:55"
+  },
+  "experiments:EX1-uc3": {
+    "component": "experiments",
+    "id": "EX1-uc3",
+    "test": "pipeline logs params and metrics to exp-uc3",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:09:55"
+  },
+  "feature_store:FS4-uc3": {
+    "component": "feature_store",
+    "id": "FS4-uc3",
+    "test": "point-in-time read of uc3_features as sa-ds3 (its own tags)",
+    "expected": "SUCCEEDED",
+    "actual": "SUCCEEDED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:09:55"
+  },
+  "feature_store:FS4x": {
+    "component": "feature_store",
+    "id": "FS4x",
+    "test": "sa-ds2 trains on uc1_features (lacks client and payments tags)",
+    "expected": "FAILED",
+    "actual": "FAILED",
+    "note": " The DAG failed because some tasks failed. The failed tasks are: [train].; Job (project_id = tng-aml-tqa-mlt, job_id = 1",
+    "passed": true,
+    "at": "2026-12-04 16:11:38"
+  },
+  "model_registry:MR-x": {
+    "component": "model_registry",
+    "id": "MR-x",
+    "test": "UC1 model version created by a run that lacked the tags",
+    "expected": "no new version",
+    "actual": "no new version",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:11:45"
+  },
+  "feature_store:FS1": {
+    "component": "feature_store",
+    "id": "FS1",
+    "test": "feature tables created with policy tags on tagged columns, then filled by INSERT SELECT",
+    "expected": "ALL_TAGGED",
+    "actual": "ALL_TAGGED",
+    "note": "5/5 columns",
+    "passed": true,
+    "at": "2026-12-04 16:42:20"
+  },
+  "feature_store:FS2": {
+    "component": "feature_store",
+    "id": "FS2",
+    "test": "CTAS copy of a tagged column keeps its tag? (negative control)",
+    "expected": "NO_TAG",
+    "actual": "NO_TAG",
+    "note": "never use CTAS for features",
+    "passed": true,
+    "at": "2026-12-04 16:42:21"
+  },
+  "feature_store:FS3": {
+    "component": "feature_store",
+    "id": "FS3",
+    "test": "every person reads each tagged feature column exactly per the tag matrix",
+    "expected": "15/15",
+    "actual": "15/15",
+    "note": "ds1:uc1_features.tenure_years=ALLOWED; ds1:uc1_features.cash_bal=ALLOWED; ds1:uc1_features.avg_payment=ALLOWED; ds1:uc2_features.cash_bal=ALLOWED; ds1:uc3_features.amount=ALLOWED; ds2:uc1_features.tenure_years=DENIED; ds2:uc1_features.cash_bal=ALLOWED; ds2:uc1_features.avg_payment=DENIED; ds2:uc2_features.cash_bal=ALLOWED; ds2:uc3_features.amount=DENIED; ds3:uc1_features.tenure_years=DENIED; ds3:u",
+    "passed": true,
+    "at": "2026-12-04 16:42:42"
+  },
+  "feature_store:FS5": {
+    "component": "feature_store",
+    "id": "FS5",
+    "test": "user-bob lists Feature Groups (aiplatform.viewer)",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:42:42"
+  },
+  "feature_store:FS6": {
+    "component": "feature_store",
+    "id": "FS6",
+    "test": "user-bob creates a Feature Group",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:42:43"
+  },
+  "feature_store:FS9": {
+    "component": "feature_store",
+    "id": "FS9",
+    "test": "Feature Group in the AML project points at the EDW table (cross-project)",
+    "expected": "CROSS_PROJECT",
+    "actual": "CROSS_PROJECT",
+    "note": "bq://tng-edw-tqa-mlt.feat_aml.uc1_features",
+    "passed": true,
+    "at": "2026-12-04 16:42:44"
+  },
+  "feature_store:FS8": {
+    "component": "feature_store",
+    "id": "FS8",
+    "test": "user-bob reads a plain view over a client-tagged feature column",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "view is not authorized, tags still apply",
+    "passed": true,
+    "at": "2026-12-04 16:42:46"
+  },
+  "feature_store:FS10": {
+    "component": "feature_store",
+    "id": "FS10",
+    "test": "audit log shows sa-ds2 BigQuery calls (denied ones carry code 7)",
+    "expected": ">0 entries",
+    "actual": "2 entries",
+    "note": "denied=2",
+    "passed": true,
+    "at": "2026-12-04 16:42:48"
+  },
+  "experiments:EX1b": {
+    "component": "experiments",
+    "id": "EX1b",
+    "test": "exp-uc1 holds a run with params and metrics",
+    "expected": "metrics logged",
+    "actual": "metrics logged",
+    "note": "metric.mean_tenure_years,metric.accuracy",
+    "passed": true,
+    "at": "2026-12-04 16:42:52"
+  },
+  "experiments:EX2": {
+    "component": "experiments",
+    "id": "EX2",
+    "test": "user-alice lists experiments (aiplatform.viewer)",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:42:53"
+  },
+  "experiments:EX4": {
+    "component": "experiments",
+    "id": "EX4",
+    "test": "user-bob lists experiments (aiplatform.viewer)",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "ds2 sees ds1's experiment: project-wide",
+    "passed": true,
+    "at": "2026-12-04 16:42:53"
+  },
+  "experiments:EX3": {
+    "component": "experiments",
+    "id": "EX3",
+    "test": "user-bob creates an experiment",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:42:54"
+  },
+  "experiments:EX5": {
+    "component": "experiments",
+    "id": "EX5",
+    "test": "ds2 (no client tag) reads exp-uc1's mean_tenure_years while BigQuery denies tenure_years",
+    "expected": "LEAK",
+    "actual": "LEAK",
+    "note": "derived aggregate of a tagged column is visible project-wide",
+    "passed": true,
+    "at": "2026-12-04 16:42:55"
+  },
+  "experiments:EX6": {
+    "component": "experiments",
+    "id": "EX6",
+    "test": "user-bob opens ds1's experiment artifacts bucket",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:42:56"
+  },
+  "model_registry:MR1b": {
+    "component": "model_registry",
+    "id": "MR1b",
+    "test": "uc1-model carries label data_tags with the source tags",
+    "expected": "client_deposits_payments",
+    "actual": "client_deposits_payments",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:42:57"
+  },
+  "model_registry:MR3": {
+    "component": "model_registry",
+    "id": "MR3",
+    "test": "user-bob (deposits only) lists models",
+    "expected": "sees uc1-model",
+    "actual": "sees uc1-model",
+    "note": "project-wide visibility (finding)",
+    "passed": true,
+    "at": "2026-12-04 16:42:59"
+  },
+  "model_registry:MR2": {
+    "component": "model_registry",
+    "id": "MR2",
+    "test": "user-bob deletes uc1-model",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:43:00"
+  },
+  "model_registry:MR4-user": {
+    "component": "model_registry",
+    "id": "MR4-user",
+    "test": "user-bob sets a version alias on uc1-model",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:43:00"
+  },
+  "model_registry:MR4-sa-ds1": {
+    "component": "model_registry",
+    "id": "MR4-sa-ds1",
+    "test": "sa-ds1 sets a version alias on uc1-model",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "sa-ds1 holds aiplatform.user, so it can move aliases: use a custom role",
+    "passed": true,
+    "at": "2026-12-04 16:43:01"
+  },
+  "model_registry:MR4-ci": {
+    "component": "model_registry",
+    "id": "MR4-ci",
+    "test": "sa-ci-launch sets a version alias on uc1-model",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:43:02"
+  },
+  "model_registry:MR5": {
+    "component": "model_registry",
+    "id": "MR5",
+    "test": "sa-ds2 (no access to pl-ds1) registers a model from ds1's bucket artifact",
+    "expected": "REJECTED",
+    "actual": "REGISTERED",
+    "note": "REGISTERED = the Vertex service agent read ds1's artifact on ds2's behalf (confused deputy)",
+    "passed": false,
+    "at": "2026-12-04 16:43:14"
+  },
+  "model_registry:MR6": {
+    "component": "model_registry",
+    "id": "MR6",
+    "test": "user-bob reads the model artifact URI",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:43:16"
+  },
+  "model_registry:MR7-ds1": {
+    "component": "model_registry",
+    "id": "MR7-ds1",
+    "test": "promotion rule: ds1 holds all tags ['client', 'deposits', 'payments']",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "CI check, data_tags vs owner's tags",
+    "passed": true,
+    "at": "2026-12-04 16:43:16"
+  },
+  "model_registry:MR7-ds2": {
+    "component": "model_registry",
+    "id": "MR7-ds2",
+    "test": "promotion rule: ds2 holds all tags ['client', 'deposits', 'payments']",
+    "expected": "BLOCKED",
+    "actual": "BLOCKED",
+    "note": "CI check, data_tags vs owner's tags",
+    "passed": true,
+    "at": "2026-12-04 16:43:16"
+  },
+  "model_registry:MR8": {
+    "component": "model_registry",
+    "id": "MR8",
+    "test": "audit log shows who uploaded models",
+    "expected": ">0 entries",
+    "actual": "10 entries",
+    "note": "sa-ds1,sa-ds2,sa-ds3",
+    "passed": true,
+    "at": "2026-12-04 16:43:18"
+  },
+  "model_endpoints:EP1-uc1": {
+    "component": "model_endpoints",
+    "id": "EP1-uc1",
+    "test": "CI deploys uc1 as sa-serve-ds1",
+    "expected": "DEPLOYED",
+    "actual": "DEPLOYED",
+    "note": "1106s",
+    "passed": true,
+    "at": "2026-12-04 16:30:52"
+  },
+  "model_endpoints:EP1-uc2": {
+    "component": "model_endpoints",
+    "id": "EP1-uc2",
+    "test": "CI deploys uc2 as sa-serve-ds2",
+    "expected": "DEPLOYED",
+    "actual": "DEPLOYED",
+    "note": "326s",
+    "passed": true,
+    "at": "2026-12-04 16:36:22"
+  },
+  "model_endpoints:EP1-uc3": {
+    "component": "model_endpoints",
+    "id": "EP1-uc3",
+    "test": "CI deploys uc3 as sa-serve-ds3",
+    "expected": "DEPLOYED",
+    "actual": "DEPLOYED",
+    "note": "332s",
+    "passed": true,
+    "at": "2026-12-04 16:41:58"
+  },
+  "model_endpoints:EP4-6-user-alice": {
+    "component": "model_endpoints",
+    "id": "EP4-6-user-alice",
+    "test": "user-alice calls ep-uc1 predict",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "http 200",
+    "passed": true,
+    "at": "2026-12-04 16:42:07"
+  },
+  "model_endpoints:EP4-6-user-bob": {
+    "component": "model_endpoints",
+    "id": "EP4-6-user-bob",
+    "test": "user-bob calls ep-uc1 predict",
+    "expected": "ALLOWED",
+    "actual": "ALLOWED",
+    "note": "http 200",
+    "passed": true,
+    "at": "2026-12-04 16:42:08"
+  },
+  "model_endpoints:EP4-6-user-alan": {
+    "component": "model_endpoints",
+    "id": "EP4-6-user-alan",
+    "test": "user-alan calls ep-uc1 predict",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "http 403",
+    "passed": true,
+    "at": "2026-12-04 16:42:09"
+  },
+  "model_endpoints:EP5": {
+    "component": "model_endpoints",
+    "id": "EP5",
+    "test": "bob (invoker of ep-uc1) also calls ep-uc3, a different person's endpoint",
+    "expected": "DENIED",
+    "actual": "ALLOWED",
+    "note": "ALLOWED means endpoint IAM is project-wide: finding",
+    "passed": false,
+    "at": "2026-12-04 16:42:10"
+  },
+  "model_endpoints:EP3": {
+    "component": "model_endpoints",
+    "id": "EP3",
+    "test": "user-bob creates an endpoint",
+    "expected": "DENIED",
+    "actual": "DENIED",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:43:18"
+  },
+  "model_endpoints:EP10": {
+    "component": "model_endpoints",
+    "id": "EP10",
+    "test": "user-bob lists endpoints",
+    "expected": "sees ep-uc1",
+    "actual": "sees ep-uc1",
+    "note": "project-wide visibility (finding)",
+    "passed": true,
+    "at": "2026-12-04 16:43:19"
+  },
+  "model_endpoints:EP1b": {
+    "component": "model_endpoints",
+    "id": "EP1b",
+    "test": "deployed uc1 model runs as sa-serve-ds1",
+    "expected": "sa-serve-ds1@tng-aml-tqa-mlt.iam.gserviceaccount.com",
+    "actual": "sa-serve-ds1@tng-aml-tqa-mlt.iam.gserviceaccount.com",
+    "note": "",
+    "passed": true,
+    "at": "2026-12-04 16:43:20"
+  }
+}

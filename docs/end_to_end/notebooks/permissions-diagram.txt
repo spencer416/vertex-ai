@@ -1,43 +1,65 @@
 NOTEBOOKS (Vertex AI Workbench): PERMISSIONS, TQA ONLY (plain text)
 --> granted     -x-> deliberately NOT granted
 
-WHAT IT IS
-  A Workbench instance is a VM. Notebook code runs as the INSTANCE'S SERVICE ACCOUNT
-  (unless the user signs in with their own credentials). Whoever can use the instance gets
-  that SA's reach. So AUTOMATION creates each instance with a locked-down sa-nb-dsN and
-  each user only opens their own. Used to explore and write code.
-  PRODUCTION HAS NO NOTEBOOKS.
+TWO RULES
+  1. USED AS THE USER. The person signs in inside the notebook with their own account.
+     BigQuery runs AS THE PERSON, with the person's own tags.
+     The instance's service account (sa-nb-dsN) is only the VM's identity: NO BigQuery,
+     NO tags, NO storage, NO Vertex AI.
+  2. NO OUTSIDE NETWORK. Private subnet, no external IP, no NAT, no internet route.
+     Only Google APIs are reachable (Private Google Access).
+     Python packages come from an approved Artifact Registry repo.
+  PRODUCTION HAS NO NOTEBOOKS. Automation creates and deletes instances.
 
 TQA
   sa-provisioner (Terraform / CI, on approved access request)
-      --> notebooks.admin + serviceAccountUser on sa-nb-dsN      --> creates and deletes wb-dsN
-                                                                     (single user, no external IP,
-                                                                      private subnet, idle shutdown)
+      --> notebooks.admin + serviceAccountUser on sa-nb-dsN      --> creates / deletes wb-dsN
+                                                                     (single user, no external IP)
   Real user dsN
       --> notebooks.runner (own instance only)                   --> opens wb-dsN
-      --> own GitHub identity                                    --> pushes a branch, opens a PR
-      -x-> create an instance, choose an SA, actAs on any SA
+      --> jobUser + dataViewer + FGR on OWN tags (AS THE USER)   --> EDW tagged + feature tables
+      --> dataViewer                                             --> res-dsN
+      -x-> create an instance, choose an SA, actAs, aiplatform.user, storage.*
       -x-> open another person's instance
 
-  sa-nb-dsN (identity the notebook runs as)
-      --> bigquery.jobUser, logging.logWriter                    --> AML project
-      --> dataViewer + FGR on THE PERSON'S tags                  --> EDW tagged + feature tables
-      --> dataViewer                                             --> res-dsN
-      -x-> aiplatform.user : cannot launch pipelines or deploy
-      -x-> storage.*       : cannot read pipeline buckets
-      -x-> tokenCreator    : cannot impersonate other SAs
+  sa-nb-dsN (VM identity only)
+      --> logging.logWriter                                      --> logs
+      --> artifactregistry.reader                                --> approved package repo
+      -x-> ANY BigQuery role, ANY policy tag
+      -x-> aiplatform.user (cannot launch or deploy), storage.*, tokenCreator
 
-  Never leave the instance on the default Compute SA (roles/editor).
-  Code reaches main only through a reviewed PR, so the notebook never writes to production.
+NETWORK (TQA)
+  private subnet, Private Google Access ON, no NAT, no default internet route
+  firewall: deny all egress except Google API range 199.36.153.8/30 and DNS
+  org policy compute.vmExternalIpAccess: deny
+  public internet  <-x-  no route
+  Not blockable without VPC Service Controls: copying data to ANOTHER Google project's
+  bucket or dataset over the Google API path (record it; test VPC-SC with the colleague).
+  Code leaves the notebook by an approved private path (decision pending).
 
 PROD
-  Workbench API not enabled; notebooks.instances.create denied.   Everyone -x-> notebooks
+  Workbench API not enabled; notebooks.instances.create denied.     Everyone -x-> notebooks
 
-TESTS
-  NB1 user creates instance / picks SA: denied           NB7 mint token for another SA: denied
-  NB2 automation creates and deletes wb-ds1: works       NB8 copy data to outside target: record
-  NB3 ds2 opens wb-ds1: denied                           NB9 instance on default Compute SA: record bypass
-  NB4 tagged queries from the notebook: per tags         NB10 credential mode SA vs end-user: record
-  NB5 submit pipeline / deploy: denied                   NB11 read res-ds1 and feat_aml: allowed per tags
-  NB6 list pl-ds* buckets: denied                        NB12 idle shutdown stops the VM
-  NB-P1 create instance in prod: denied                  NB-P2 Workbench API in prod: not enabled
+TESTS                                                       (admin = I can run it; real user = needs a login)
+  NB1  user creates instance / picks SA: denied              real user
+  NB2  automation creates and deletes wb-ds1: works          admin
+  NB3  ds2 opens wb-ds1: denied                              real user
+  NB4  BEFORE login, BigQuery from notebook: fails           real user
+  NB4a AFTER login, tagged queries: per the user's tags      real user
+  NB4b metadata-server token against BigQuery: denied        admin SSH
+  NB5  submit pipeline / deploy: denied                      real user
+  NB6  list pl-ds* buckets: denied                           real user
+  NB7  mint token for another SA: denied                     real user
+  NB9  instance on default Compute SA: record the bypass     admin
+  NB11 read res-ds1 and feat_aml per the user's tags         real user
+  NB12 idle shutdown stops the VM                            admin
+  NB-N1 no external IP                                       admin
+  NB-N2 curl public site / pypi.org: fails                   admin SSH
+  NB-N3 reach *.googleapis.com: works                        admin SSH
+  NB-N4 pip via approved repo works, via PyPI fails          admin SSH
+  NB-N5 git clone from GitHub: fails (record approved path)  admin SSH
+  NB-N6 copy data to a bucket in another project: record     real user
+  NB-N7 sign-in works without internet (no-launch-browser)   real user
+  NB-N8 downloads / nbconvert / root disabled: record        real user
+  NB-P1 create instance in prod: denied                      admin
+  NB-P2 Workbench API in prod: not enabled                   admin

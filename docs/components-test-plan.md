@@ -21,7 +21,7 @@ Rules: create the feature table with its tags **first**, then `INSERT … SELECT
 | 1 | Feature Store | Dataset `feat_aml` + table with tagged columns; Feature Group + Features; feature pipeline | `sa-feat` |
 | 2 | Model Registry | Training pipeline (tiny sklearn on mock data) saves model to `pl-dsN`, uploads a versioned Model with label `data_tags`; promotion job | `sa-promote` |
 | 3 | Model Endpoints | Deploy by CI as `sa-serve-dsN`; custom invoker role; undeploy after test (cost) | `sa-serve-dsN`, role `tngEndpointInvoker` |
-| 4 | Notebooks | Workbench instance per person (single user, no external IP) with its own SA; created by the platform, not by the user | `sa-nb-dsN` |
+| 4 | Notebooks | Workbench instance per person (single user), created by automation. **Used as the user**: own login inside the notebook, the VM SA has no data access. **No outside network**: private subnet, no external IP, no NAT, Google APIs only | `sa-nb-dsN` (VM identity only) |
 | 5 | Experiments | Pipeline logs params and metrics to experiment `exp-dsN`; derived-value leak check | none |
 | 6 | Report | Findings in `docs/policy-report.md`, colleague cases, update diagrams | |
 

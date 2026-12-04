@@ -21,8 +21,8 @@ flowchart TB
   end
 
   subgraph S1["1  Explore in TQA (notebook)"]
-    NB["Workbench notebook wb-dsN<br/>runs as sa-nb-dsN<br/>queries tagged BigQuery with the person's tags"]:::sa
-    GITP["Code, pipeline and manifest<br/>pushed to a GitHub branch"]:::human
+    NB["Workbench notebook wb-dsN<br/>private network, no internet<br/>person signs in with their own account<br/>BigQuery runs as the person, not the VM"]:::human
+    GITP["Code, pipeline and manifest leave through<br/>an approved private path into a GitHub branch"]:::human
     NB --> GITP
   end
 
@@ -86,7 +86,7 @@ flowchart TB
 | Stage | Environment | Who acts | Identity | Gate | What the person can do |
 |---|---|---|---|---|---|
 | 0 Onboarding | both | automation | Terraform / CI | data owner | request only |
-| 1 Explore | **TQA only** | person in notebook | `sa-nb-dsN` (person's tags) | none | query allowed data, write code. No launch, no buckets, no tokens |
+| 1 Explore | **TQA only** | person in notebook | **the person's own login** (VM SA `sa-nb-dsN` has no data access) | none | query allowed data as themselves, write code. No internet, no launch, no buckets, no tokens |
 | 2 Review | GitHub | person, CI | CI | CODEOWNERS and data owner | open PR. Cannot merge to `main` alone |
 | 3 Run | TQA | CI | `sa-feat`, `sa-dsN`, `sa-serve-dsN` | actor to SA binding | trigger via the workflow. Cannot act as the SA |
 | 4 Review results | TQA | person | viewer roles | none | view runs, metrics, `res-dsN` |
