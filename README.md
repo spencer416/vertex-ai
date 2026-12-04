@@ -7,6 +7,8 @@ Test environment and evidence for isolating Vertex AI Pipelines per person: poli
 | `docs/environment.md` | What is set up (start here) |
 | `docs/permissions-diagram.md` | Diagrams: who can do what, tag matrix, withheld `actAs`/`tokenCreator` |
 | `docs/permissions-diagram.txt` | Same diagrams as plain text |
+| `docs/components-test-plan.md` | Plan for Feature Store, Model Registry, Endpoints, Notebooks, Experiments (and where the Feature Store lives) |
+| `docs/feature_store/`, `docs/model_registry/`, `docs/model_endpoints/`, `docs/notebooks/`, `docs/experiments/` | Permission diagram per component (`permissions-diagram.md` Mermaid + `.txt`), permissions and tests |
 | `docs/policy-report.md` | Setup table, test results, findings, corporate migration checklist |
 | `docs/colleague-test-plan.md` | Permissions to set and test cases for real users |
 | `docs/test-plan-v2.md` | Scope and tag matrix |

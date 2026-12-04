@@ -1,0 +1,35 @@
+NOTEBOOKS (Vertex AI Workbench): PERMISSIONS (plain text)
+--> granted     -x-> deliberately NOT granted
+
+WHAT IT IS
+  A Workbench instance is a VM. Notebook code runs as the INSTANCE'S SERVICE ACCOUNT
+  (unless the user signs in with their own credentials). Whoever can use the instance
+  gets that SA's reach. So the platform creates it with a locked-down sa-nb-dsN and
+  each user only opens their own instance.
+
+WHO CAN DO WHAT
+  Platform (Terraform / CI)
+      --> notebooks.admin + serviceAccountUser on sa-nb-dsN  --> creates wb-dsN (single user,
+                                                                 no external IP, private subnet)
+
+  Real user dsN
+      --> notebooks.runner (own instance only)               --> opens wb-dsN
+      -x-> create an instance, choose an SA, actAs on any SA
+      -x-> open another person's instance
+
+  sa-nb-dsN  (identity the notebook runs as)
+      --> bigquery.jobUser, logging.logWriter                --> AML project
+      --> dataViewer + FGR on THE PERSON'S tags              --> EDW tagged tables
+          (notebook data access = the person's access)
+      -x-> aiplatform.user : cannot launch pipelines, deploy models
+      -x-> storage.*       : cannot read pipeline buckets
+      -x-> tokenCreator    : cannot impersonate other SAs
+
+  Never leave the instance on the default Compute SA (roles/editor).
+
+TESTS
+  NB1 user creates instance / picks SA: denied           NB6 list pl-ds* buckets from notebook: denied
+  NB2 platform creates wb-ds1 as sa-nb-ds1: works        NB7 mint a token for another SA: denied
+  NB3 ds2 user opens wb-ds1: denied                      NB8 copy data to an outside target: record
+  NB4 tagged queries from the notebook: per tags         NB9 instance on default Compute SA: record bypass
+  NB5 submit pipeline / deploy from notebook: denied     NB10 credential mode: SA vs end-user: record
